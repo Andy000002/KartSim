@@ -1,3 +1,4 @@
+import { searchText } from "../i18n/search-text";
 import { vehicleCatalogDisplayEnabled } from "../resources/vehicle-display-settings";
 
 /** Strip filters above this value select an engine generation (value - base). */
@@ -137,7 +138,7 @@ export function filteredGarageKarts(
     "blockedKart" | "canCustomize" | "progressionLayout">,
 ): GarageCatalogVehicle[] {
   const factory = host.pageMode === "factory";
-  const query = factory ? "" : host.search.value.trim().toLocaleLowerCase();
+  const query = factory ? "" : searchText(host.search.value.trim());
   return host.options.catalog.karts.filter(vehicle =>
     !dependencies.blockedKart(vehicle.itemId) && vehicleCatalogDisplayEnabled(vehicle) &&
     vehicle.identityClass !== "legacy-system-family" &&
@@ -148,8 +149,7 @@ export function filteredGarageKarts(
     (factory || !host.filter || (host.filter > GARAGE_ENGINE_FILTER
       ? vehicle.engineGrade === host.filter - GARAGE_ENGINE_FILTER
       : vehicle.kartType === host.filter)) &&
-    `${vehicle.title} ${vehicle.internalId} ${vehicle.itemId}`
-      .toLocaleLowerCase().includes(query));
+    searchText(`${vehicle.title} ${vehicle.internalId} ${vehicle.itemId}`).includes(query));
 }
 
 /** Whether the selected vehicle supports the original factory modification system. */

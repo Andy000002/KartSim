@@ -1,3 +1,4 @@
+import { searchText } from "../i18n/search-text";
 import { garageItemDisplayEnabled } from "../resources/vehicle-display-settings";
 import { itemDisplayName } from "../i18n/item-names";
 import { tr } from "../i18n/locale";
@@ -270,7 +271,7 @@ function inSubcategory(item: ItemInventoryItem, group: ItemInventoryGroup,
 
 export function filterItemInventory(items: ItemInventoryItem[], profile: LocalProfile,
   group: ItemInventoryGroup, query: string, subcategory = "whole"): ItemInventoryItem[] {
-  const terms = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
+  const terms = searchText(query.trim()).split(/\s+/).filter(Boolean);
   return items.filter(item =>
     garageItemDisplayEnabled(item) &&
     (group === "all" || (group === "favorite" ? itemInventoryIsFavorite(item, profile) :
@@ -278,6 +279,5 @@ export function filterItemInventory(items: ItemInventoryItem[], profile: LocalPr
       group === "pcCafe" ? Boolean(item.pcCafe) :
       itemInventoryGroup(item) === group)) &&
     inSubcategory(item, group, subcategory) &&
-    terms.every(term => `${item.title} ${item.itemId}`
-      .toLocaleLowerCase().includes(term)));
+    terms.every(term => searchText(`${item.title} ${item.itemId}`).includes(term)));
 }

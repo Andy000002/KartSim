@@ -1,3 +1,4 @@
+import { searchText } from "../i18n/search-text";
 export interface SelectableTrack {
   id: string;
   title: string;
@@ -45,7 +46,7 @@ export function filteredTracks<Track extends SelectableTrack>(
   return state.options.tracks.filter(track => {
     if (!gameTypeEnabled(state, track)) return false;
     if (state.selectedTheme === "favorite") return state.options.favoriteTrackIds.has(track.id);
-    if (state.selectedTheme === undefined) return terms.every(term => `${track.title} ${track.id}`.toLowerCase().includes(term.toLowerCase()));
+    if (state.selectedTheme === undefined) return terms.every(term => searchText(`${track.title} ${track.id}`).includes(searchText(term)));
     return state.selectedTheme === "0" || track.theme === state.selectedTheme || track.resourceCategory === state.selectedTheme;
   });
 }

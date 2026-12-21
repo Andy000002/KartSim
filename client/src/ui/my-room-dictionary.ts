@@ -1,3 +1,4 @@
+import { searchText } from "../i18n/search-text";
 import { itemDisplayName } from "../i18n/item-names";
 import { tr } from "../i18n/locale";
 import { CanvasHitController, type CanvasHitRegion } from "./canvas-hit-controller";
@@ -134,13 +135,13 @@ export function dictionaryEntries(summary: DictionarySummary, sub: DictionarySub
   const row = summary.categories.find(category => category.category === sub.category);
   if (!row) return [];
   const collected = new Set(row.collected);
-  const search = filter.search?.trim().toLowerCase();
+  const search = searchText(filter.search?.trim() ?? "");
   return row.items.flatMap(itemId => {
     const info = items.get(itemKey(sub.category, itemId));
     if (sub.kartType !== undefined && info?.kartType !== sub.kartType) return [];
     if (filter.grade && summary.kartGrades.get(itemId) !== filter.grade) return [];
     const name = itemDisplayName(sub.category, itemId, info?.name || String(itemId));
-    if (search && !`${name}\n${info?.name ?? ""}`.toLowerCase().includes(search)) return [];
+    if (search && !searchText(`${name}\n${info?.name ?? ""}`).includes(search)) return [];
     return [{ category: sub.category, itemId, collected: collected.has(itemId), name,
       internalId: info?.internalId ?? "" }];
   });

@@ -1,3 +1,4 @@
+import { searchText } from "../i18n/search-text";
 /** AI runs use resource-backed stock karts that the v12 recorder can represent. */
 export interface AIKart {
   itemId: number; path: string; title: string; internalId: string; systemKey?: string;
@@ -25,7 +26,7 @@ export function aiKartAllowed(kart: AIKart): boolean {
 }
 
 export function searchAIKarts(karts: AIKart[], query: string): AIKart[] {
-  const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const terms = searchText(query.trim()).split(/\s+/).filter(Boolean);
   return karts.filter(kart => aiKartAllowed(kart) &&
-    terms.every(term => `${kart.title} ${kart.internalId} ${kart.itemId}`.toLowerCase().includes(term)));
+    terms.every(term => searchText(`${kart.title} ${kart.internalId} ${kart.itemId}`).includes(term)));
 }

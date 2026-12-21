@@ -1,3 +1,4 @@
+import { searchText } from "../i18n/search-text";
 import { CHARACTER_FAMILIES, characterFamily } from "../resources/character-family";
 import { currentVehicleDisplaySettings, vehicleCatalogDisplayEnabled } from "../resources/vehicle-display-settings";
 import { itemDisplayName } from "../i18n/item-names";
@@ -219,7 +220,7 @@ export interface ShopEntry {
   readonly key: string;
   /** Position in the catalog document. */
   readonly order: number;
-  /** Lower-cased name and internal id for search. */
+  /** Simplified, lower-cased name and internal id for search. */
   readonly search: string;
   /** item.kml has a CN name (otherwise the name is "internalId (itemId)"). */
   readonly named: boolean;
@@ -294,7 +295,7 @@ export class ShopIndex {
       const primaryCurrency = item.offers[0]!.currency;
       const entry: ShopEntry = {
         item, key: itemKey(item.category, item.itemId), order,
-        search: `${item.name}\n${source.name}\n${item.internalId}`.toLowerCase(),
+        search: searchText(`${item.name}\n${source.name}\n${item.internalId}`),
         named: item.name !== `${item.internalId} (${item.itemId})`,
         original: item.offers.some(offer => offer.source === "original"),
         primaryCurrency, cheapest,
@@ -477,7 +478,7 @@ export function clampSearch(text: string): string {
 }
 
 export function normalizeSearch(text: string): string {
-  return clampSearch(text.trim()).trim().toLowerCase();
+  return searchText(clampSearch(text.trim()).trim());
 }
 
 export interface ShopQuery {

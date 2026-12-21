@@ -1,3 +1,4 @@
+import { searchText } from "../i18n/search-text";
 import { tr } from "../i18n/locale";
 /**
  * 好友聊天系统: the release stage_messengerSystem window (messenger@zz),
@@ -1084,8 +1085,8 @@ export class MessengerWindow {
 
   private friendGroups(searched = true): Array<{ key: GroupKey; title: string; friends: Friend[] }> {
     const friends = [...(this.service?.store.state?.friends ?? [])].sort(byNickname);
-    const query = searched ? this.search.trim().toLowerCase() : "";
-    const shown = query ? friends.filter(friend => friend.nickname.toLowerCase().includes(query)) : friends;
+    const query = searched ? searchText(this.search.trim()) : "";
+    const shown = query ? friends.filter(friend => searchText(friend.nickname).includes(query)) : friends;
     const { strings } = this.art;
     const favorite = shown.filter(friend => friend.favorite);
     const groups: Array<{ key: GroupKey; title: string; friends: Friend[] }> = [];

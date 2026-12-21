@@ -1,3 +1,4 @@
+import { searchText } from "../i18n/search-text";
 import { CHARACTER_FAMILIES, characterFamily } from "../resources/character-family";
 import { garageItemDisplayEnabled, vehicleCatalogDisplayEnabled } from "../resources/vehicle-display-settings";
 import { tr } from "../i18n/locale";
@@ -216,18 +217,14 @@ export function garageSubTabs(host: GarageSelectionHost): Array<{
   return [{ key: "whole", value: "whole" }];
 }
 
-/** The packaged garage search lowercases ASCII letters only. */
-function normalizeSearch(value: string): string {
-  return value.replace(/[A-Z]/g, letter => letter.toLowerCase());
-}
 
 export function filteredGarageItems<Item extends GarageCatalogItem>(
   host: GarageSelectionHost<Item> & { categoryItems(): Item[] },
 ): Item[] {
   const items = host.categoryItems().filter(item => garageItemDisplayEnabled(item));
-  const terms = host.searchQuery.split(" ").filter(Boolean).map(normalizeSearch);
+  const terms = host.searchQuery.split(" ").filter(Boolean).map(searchText);
   return terms.length === 0 ? items : items.filter(item => {
-    const title = normalizeSearch(host.options.stockKartSelection
+    const title = searchText(host.options.stockKartSelection
       ? `${item.title} ${item.internalId ?? ""} ${item.itemId}` : item.title);
     return terms.every(term => title.includes(term));
   });
