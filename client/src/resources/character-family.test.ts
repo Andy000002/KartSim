@@ -1,0 +1,31 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { readFileSync } from "node:fs";
+import { CHARACTER_FAMILIES, characterFamily } from "./character-family";
+
+test("characters group under their original rider", () => {
+  const of = (internalId: string, title: string) => characterFamily({ internalId, title });
+  assert.equal(of("bazzi_santa", "圣诞宝宝"), "bazzi");
+  assert.equal(of("twoTopBazzi", "黑杰克假发宝宝"), "bazzi");
+  assert.equal(of("heroDao", "皮蛋超人"), "dao");
+  assert.equal(of("run_dizini", "气喘呼呼的黑妞 Toons"), "dizni");
+  assert.equal(of("dogUni", "狗狗小乖"), "uni");
+  assert.equal(of("neoul_Unicorn", "独角兽睡衣奈尔"), "other");
+  assert.equal(of("xiyangyang", "羊羊皮蛋"), "dao");
+  assert.equal(of("zhindaru", "阿哥"), "other");
+  assert.equal(of("run_dao", "勇往直前的皮蛋 X test"), "test");
+  assert.equal(of("daejuni", "daejuni (99)"), "test");
+  assert.equal(of("run_cakepi", "run_cakepi"), "test");
+});
+
+test("every catalog character lands in exactly one listed tab", () => {
+  const catalog = JSON.parse(readFileSync(new URL("../../../server-go/internal/data/economy/catalog.json", import.meta.url), "utf8"));
+  const counts = new Map(CHARACTER_FAMILIES.map(({ id }) => [id, 0]));
+  const characters = catalog.items.filter((item: any) => item.kind === "character");
+  for (const item of characters) {
+    const id = characterFamily(item);
+    assert.ok(counts.has(id));
+    counts.set(id, counts.get(id)! + 1);
+  }
+  assert.equal([...counts.values()].reduce((a, b) => a + b), characters.length);
+});

@@ -1,3 +1,5 @@
+import { GARAGE_ENGINE_FILTER } from "./garage-catalog-navigation";
+import { garageEngineTabs } from "./garage-selection";
 import { tr } from "../i18n/locale";
 import type { GaragePreviewRect } from "./garage-transform-preview";
 
@@ -163,6 +165,22 @@ function buildGarageCatalog(
     button.dataset.garageCommon = "true";
     button.dataset.garageSelector = "true";
   }
+  // One tab per engine generation, continuing the authored row to the right.
+  const last = host.rect("itemKart");
+  garageEngineTabs.forEach(({ grade, label }, index) => {
+    const filter = GARAGE_ENGINE_FILTER + grade;
+    const button = host.nativeButton("itemKart", label, () => {
+      host.filter = filter;
+      host.page = 0;
+      host.updateCards();
+    });
+    button.textContent = label;
+    button.setAttribute("aria-label", label);
+    button.dataset.filter = String(filter);
+    button.dataset.garageCommon = "true";
+    button.dataset.garageSelector = "true";
+    host.place(button, { ...last, x: last.x + last.width * (index + 1) });
+  });
 
   host.search.placeholder = tr("搜索车辆");
   host.search.maxLength = 14;

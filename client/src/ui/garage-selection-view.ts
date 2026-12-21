@@ -2,6 +2,8 @@ import { refreshVehicleDisplaySettings, vehicleCatalogDisplayEnabled } from "../
 import { tr } from "../i18n/locale";
 /** Garage selector presentation and input shell. Equipment decisions live in garage-selection. */
 import { drawOwnershipBadge } from "./ownership-badge";
+import { garageEngineTabs } from "./garage-selection";
+import { CHARACTER_FAMILIES } from "../resources/character-family";
 
 export const GARAGE_WIDTH = 1600;
 export const GARAGE_HEIGHT = 900;
@@ -28,7 +30,10 @@ export const releaseGarageTopTabs: readonly GarageTopTab[] = [
  */
 export const webGarageTopTabs: readonly GarageTopTab[] = [...releaseGarageTopTabs
   .filter(tab => tab.key !== "lockedItem" && tab.key !== "pcCafe")
-  .map(tab => tab.key === "useful" ? { ...tab, category: "using" } : tab),
+  .flatMap(tab => tab.key === "useful" ? [{ ...tab, category: "using" }]
+    // 卡丁车 is two tabs, one per kart type.
+    : tab.key === "kartBody" ? [{ key: "speedKartTab", category: "speedKart" }, { key: "itemKartTab", category: "itemKart" }]
+    : [tab]),
 { key: "lottery", category: "lottery" }];
 
 type AnyFunction = (...args: any[]) => any;
@@ -368,10 +373,14 @@ export function createGarageSelectionViewClass(ops: GarageSelectionViewOps) {
       const baseline = ops.layoutRect(this.assets.subTabDefinition, this.rect("itemSubCatHolder"),
         this.assets.subTabStyle.states[0].frame);
       const margin = Number(ops.attribute(ops.child(this.assets.definition, "subTabMarginCont"), "adjust").split(" ")[0]);
+      // A long row narrows its padding so the last tab stays clear of the search box.
+      const textTotal = tabs.reduce((sum, tab) => sum + this.tabTextWidth(this.text(tab.key)), 0);
+      const room = this.rect("searchBtn").x - baseline.x - 4;
+      const padding = tabs.length ? Math.min(margin, Math.max(8, (room - textTotal) / tabs.length)) : margin;
       let offset = 0;
       tabs.forEach(tab => {
         const label = this.text(tab.key);
-        const rect = { ...baseline, x: baseline.x + offset, width: this.tabTextWidth(label) + margin };
+        const rect = { ...baseline, x: baseline.x + offset, width: this.tabTextWidth(label) + padding };
         offset += rect.width;
         const id = `sub:${tab.value}`;
         const selected = tab.value === this.subCategory;
@@ -403,7 +412,7 @@ export function createGarageSelectionViewClass(ops: GarageSelectionViewOps) {
           this.assets.frame01.image, scrollbar, this.scroll.buttonState);
     }
     drawVehicleDisplayNotice(): void {
-      if (this.category !== "kart" || this.options.catalog.karts.length === 0 ||
+      if (!["kart", "speedKart", "itemKart"].includes(this.category) || this.options.catalog.karts.length === 0 ||
           this.options.catalog.karts.some((kart: any) => vehicleCatalogDisplayEnabled(kart))) return;
       ops.drawText(this.context, tr("暂无已开启的车辆，当前装备仍会保留。"),
         this.rect("itemList"), 16, "white", "center", "label");
@@ -622,6 +631,12 @@ export function createGarageSelectionViewClass(ops: GarageSelectionViewOps) {
         if (key === "searchTooltip") return tr("搜索车辆名称或编号");
       }
       if (key === "legacyMuseum") return tr("经典测试");
+      const rider = CHARACTER_FAMILIES.find(({ id }) => key === `rider:${id}`);
+      if (rider) return tr(rider.name);
+      if (key === "speedKartTab") return tr("竞速车");
+      if (key === "itemKartTab") return tr("道具车");
+      const engine = garageEngineTabs.find(tab => tab.key === key);
+      if (engine) return engine.label;
       if (key === "pet") return this.assets.strings.get(key) ?? tr("宠物");
       const value = this.assets.strings.get(key);
       if (value === undefined)

@@ -46,7 +46,7 @@ import {
   ALL_SUB_TAB, catalogTabId, clampSearch, CURRENCY_LABELS, defaultShopQuery, displayOffer,
   engineLabel, formatAmount, formatExpRequirement, formatOfferTerm, inventoryIndex, kindLabel,
   lineWindowOf, normalizeSearch, orderedOffers, ownedForGood, ownershipLabel, ownershipOf,
-  queryShop, RECOMMEND_TAB, SEARCH_MAX_CHARS, ShopIndex, type OfferContext, type ShopEntry,
+  queryShop, RECOMMEND_TAB, ITEM_KART_TAB, SPEED_KART_TAB, SEARCH_MAX_CHARS, ShopIndex, type OfferContext, type ShopEntry,
   type ShopOwnership, type ShopQuery, type ShopTabEntry,
 } from "./shop-model";
 import {
@@ -186,8 +186,9 @@ export const SHOP_LOBBY_HEIGHT = Math.round(SHOP_SCREEN_HEIGHT * (1 - 0.0733333)
 
 /** stage_window@cn itemCatTab buttons and the shop tab each one shows. */
 const CATEGORY_TABS: readonly { node: string; tab: string }[] = [
-  { node: "recommand", tab: RECOMMEND_TAB }, { node: "kartBody", tab: "kartBody" },
-  { node: "character", tab: "character" }, { node: "package", tab: "package" },
+  // 推荐 is hidden; its slot and 卡丁车's hold the two kart types.
+  { node: "recommand", tab: SPEED_KART_TAB }, { node: "kartBody", tab: ITEM_KART_TAB },
+  { node: "character", tab: "character" },
   { node: "equip", tab: "equip" }, { node: "useful", tab: "useful" },
 ];
 
@@ -660,12 +661,23 @@ class ShopView {
     for (const { node, tab } of CATEGORY_TABS) {
       const button = this.tree.named(node) as HTMLButtonElement;
       button.classList.add("ks-shop-tab");
+      if (tab === SPEED_KART_TAB) setText(button, tr("竞速车"));
+      if (tab === ITEM_KART_TAB) setText(button, tr("道具车"));
       button.setAttribute("role", "tab");
       button.dataset.tabId = `tab:${tab}`;
       button.addEventListener("click", () => this.selectTab(tab, button));
       button.addEventListener("keydown", event => this.moveAmongTabs(event, row));
       this.tabButtons.set(tab, button);
     }
+    // 礼包 is removed; the tabs after it move into its slot.
+    const removed = this.tree.named("package");
+    const slot = Number.parseFloat(removed.style.left);
+    const shift = Number.parseFloat(this.tree.named("equip").style.left) - slot;
+    for (const name of ["equip", "useful"]) {
+      const button = this.tree.named(name);
+      button.style.left = `${Number.parseFloat(button.style.left) - shift}px`;
+    }
+    removed.remove();
     // The template sub-tab buttons are replaced by the current tab's.
     this.subTabRow.replaceChildren();
     this.subTabRow.setAttribute("role", "tablist");
@@ -987,16 +999,15 @@ class ShopView {
   }
 
   private tabEntry(tab = this.query.tab): ShopTabEntry | undefined {
-    return this.index?.tabs.find(entry => entry.id === tab);
+    return this.index?.customTabs.find(entry => entry.id === tab) ?? this.index?.tabs.find(entry => entry.id === tab);
   }
 
   private validateTab(): void {
     const index = this.index!;
-    const tab = this.tabEntry() ?? index.tabs[0]!;
-    this.query.tab = tab.id;
-    // An empty 推荐 page would greet the player with nothing; open the first stocked tab.
-    if (tab.id === RECOMMEND_TAB && !index.list(RECOMMEND_TAB).length)
-      this.query.tab = index.tabs.find(entry => index.list(entry.id).length)?.id ?? tab.id;
+    if (this.query.tab === RECOMMEND_TAB || this.query.tab === "kartBody") this.query.tab = SPEED_KART_TAB;
+    // An empty first page would greet the player with nothing; open the first stocked tab.
+    if (!this.tabEntry() || (this.query.tab === SPEED_KART_TAB && !index.list(SPEED_KART_TAB).length))
+      this.query.tab = CATEGORY_TABS.find(({ tab }) => index.list(tab).length)?.tab ?? index.tabs[0]!.id;
     const current = this.tabEntry();
     if (!current?.subTabs.some(sub => sub.id === this.query.subTab))
       this.query.subTab = current?.defaultSubTab ?? ALL_SUB_TAB;
@@ -1163,13 +1174,13 @@ class ShopView {
       (this.tree.named("itemCatTab").contains(document.activeElement) || this.subTabRow.contains(document.activeElement))
       ? document.activeElement.dataset.tabId : undefined;
     for (const [tab, button] of this.tabButtons) {
-      const entry = index.tabs.find(candidate => candidate.id === tab);
+      const entry = this.tabEntry(tab);
       const stocked = !!entry && index.list(tab).length > 0;
       const selected = !searching && tab === this.query.tab;
       button.setAttribute("aria-selected", String(selected));
       if (stocked) button.removeAttribute("aria-disabled");
       else button.setAttribute("aria-disabled", "true");
-      button.tabIndex = selected || (searching && tab === RECOMMEND_TAB) ? 0 : -1;
+      button.tabIndex = selected || (searching && tab === SPEED_KART_TAB) ? 0 : -1;
     }
     this.renderSubTabs(searching ? undefined : this.tabEntry());
     if (focused) {

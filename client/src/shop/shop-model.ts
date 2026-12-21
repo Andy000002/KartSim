@@ -1,3 +1,4 @@
+import { CHARACTER_FAMILIES, characterFamily } from "../resources/character-family";
 import { currentVehicleDisplaySettings, vehicleCatalogDisplayEnabled } from "../resources/vehicle-display-settings";
 import { itemDisplayName } from "../i18n/item-names";
 import { tr, gameLocale } from "../i18n/locale";
@@ -173,6 +174,24 @@ export function shopTabEntries(catalog: Pick<ShopCatalog, "tabs" | "items">): Sh
   return tabs.map(tab => ({ ...tab, defaultSubTab: ALL_SUB_TAB }));
 }
 
+/** 其他引擎 split into one SubCat per older engine generation, newest first. */
+const OLDER_ENGINE_SUBS: readonly { id: string; name: string; grade: number }[] = [
+  { id: "engine7", name: "X", grade: 7 }, { id: "engine6", name: "9", grade: 6 },
+  { id: "engine5", name: "HT+", grade: 5 }, { id: "engine4", name: "HT", grade: 4 },
+  { id: "engine3", name: "Z7", grade: 3 }, { id: "engine2", name: "SR", grade: 2 },
+  { id: "engine1", name: "PRO", grade: 1 },
+];
+
+/** The shop shows 卡丁车 as two tabs by kart type; these ids are not in the catalog. */
+export const SPEED_KART_TAB = "speedKart";
+export const ITEM_KART_TAB = "itemKart";
+const KART_PART_SUBS = new Set(["strengthen", "tunningXun"]);
+
+export function splitEngineSubTabs(shopTabs: readonly ShopMallTab[]): ShopMallTab[] {
+  return shopTabs.map(tab => ({ ...tab, subTabs: tab.subTabs.flatMap(sub => sub.id === "engineEtc"
+    ? OLDER_ENGINE_SUBS.map(({ id, name }) => ({ id, name, cardItems: [] })) : [sub]) }));
+}
+
 /**
  * The original mall's tabs (catalog shopTabs, ECONOMY.md 3.2.1) in file
  * order: 推荐 (recommend) with its SubCats and no 全部, opening on its
@@ -257,6 +276,8 @@ const collator = typeof Intl !== "undefined" ? new Intl.Collator(gameLocale()) :
 export class ShopIndex {
   readonly entries: readonly ShopEntry[];
   readonly tabs: readonly ShopTabEntry[];
+  /** Tabs the shop view shows instead of the catalog's: 竞速车 and 道具车 (kartBody by type), 角色 by rider. */
+  readonly customTabs: readonly ShopTabEntry[];
   /** Lists come from the original mall layout (catalog shopTabs) and are already in card order. */
   readonly mall: boolean;
   private readonly byKey = new Map<string, ShopEntry>();
@@ -265,7 +286,7 @@ export class ShopIndex {
 
   constructor(readonly catalog: ShopCatalog) {
     this.mall = catalog.shopTabs.length > 0;
-    this.tabs = this.mall ? mallTabEntries(catalog.shopTabs) : shopTabEntries(catalog);
+    this.tabs = this.mall ? mallTabEntries(splitEngineSubTabs(catalog.shopTabs)) : shopTabEntries(catalog);
     this.entries = catalog.items.map((source, order) => {
       // The index owns a display copy; purchases and resource lookup keep the original IDs.
       const item = { ...source, name: itemDisplayName(source.category, source.itemId, source.name) };
@@ -283,8 +304,33 @@ export class ShopIndex {
       this.byKey.set(entry.key, entry);
       return entry;
     });
-    if (this.mall) this.indexMall(catalog.shopTabs);
+    if (this.mall) this.indexMall(splitEngineSubTabs(catalog.shopTabs));
     else this.indexTabs();
+    this.customTabs = [...this.indexKartTypes(), ...this.indexCharacters()];
+  }
+
+  private indexCharacters(): ShopTabEntry[] {
+    const tab = this.tabs.find(entry => entry.id === "character");
+    if (!tab || !this.mall) return [];
+    const list = this.list(tab.id);
+    for (const { id } of CHARACTER_FAMILIES) this.lists.set(`${tab.id}/${id}`,
+      list.filter(({ item }) => item.kind === "character" && characterFamily(item) === id));
+    return [{ ...tab, defaultSubTab: ALL_SUB_TAB, subTabs: [{ id: ALL_SUB_TAB, name: ALL_SUB_TAB_NAME },
+      ...CHARACTER_FAMILIES.map(({ id, name }) => ({ id, name: tr(name) }))] }];
+  }
+
+  private indexKartTypes(): ShopTabEntry[] {
+    const karts = this.tabs.find(tab => tab.id === "kartBody");
+    if (!karts) return [];
+    return [{ id: SPEED_KART_TAB, name: tr("竞速车") }, { id: ITEM_KART_TAB, name: tr("道具车") }].map(({ id, name }) => {
+      const isItem = id === ITEM_KART_TAB;
+      const matches = (entry: ShopEntry) => (entry.item.kartType === 1) === isItem;
+      const subTabs = karts.subTabs.filter(sub => !isItem || !KART_PART_SUBS.has(sub.id));
+      this.lists.set(id, this.list(karts.id).filter(matches));
+      for (const sub of subTabs) if (sub.id !== ALL_SUB_TAB)
+        this.lists.set(`${id}/${sub.id}`, this.list(karts.id, sub.id).filter(matches));
+      return { ...karts, id, name, subTabs };
+    });
   }
 
   /** Older catalogs: the rewrite's tab/subTab, 推荐 by recommend flags and card marks. */
@@ -316,8 +362,11 @@ export class ShopIndex {
     }
     const cards = (keys: readonly string[] | undefined) =>
       [...new Set(keys ?? [])].flatMap(key => this.byKey.get(key) ?? []);
-    const inSub = (entry: ShopEntry, sub: string) =>
-      entry.item.shopSubCategories?.includes(sub) ?? entry.item.shopSubCategory === sub;
+    const inSub = (entry: ShopEntry, sub: string) => {
+      const engine = OLDER_ENGINE_SUBS.find(({ id }) => id === sub);
+      if (engine) return entry.item.kind === "kart" && entry.item.engineGrade === engine.grade;
+      return entry.item.shopSubCategories?.includes(sub) ?? entry.item.shopSubCategory === sub;
+    };
     /** first, then the others not in it; each entry once. */
     const join = (first: readonly ShopEntry[], others: readonly ShopEntry[]) => {
       const seen = new Set<string>();

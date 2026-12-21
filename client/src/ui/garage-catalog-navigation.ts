@@ -1,4 +1,8 @@
 import { vehicleCatalogDisplayEnabled } from "../resources/vehicle-display-settings";
+
+/** Strip filters above this value select an engine generation (value - base). */
+export const GARAGE_ENGINE_FILTER = 100;
+
 export type GaragePage = "parts" | "level" | "factory";
 
 export interface GarageCatalogVehicle {
@@ -141,7 +145,9 @@ export function filteredGarageKarts(
       dependencies.canCustomize(vehicle.itemId) &&
       dependencies.progressionLayout(vehicle.engineGrade) !== undefined) &&
     (!factory || host.nativeFactoryAllowed(vehicle)) &&
-    (factory || !host.filter || vehicle.kartType === host.filter) &&
+    (factory || !host.filter || (host.filter > GARAGE_ENGINE_FILTER
+      ? vehicle.engineGrade === host.filter - GARAGE_ENGINE_FILTER
+      : vehicle.kartType === host.filter)) &&
     `${vehicle.title} ${vehicle.internalId} ${vehicle.itemId}`
       .toLocaleLowerCase().includes(query));
 }

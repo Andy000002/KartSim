@@ -56,6 +56,7 @@ export class Noticer {
   private suspended = false;
   private disposed = false;
   private seen = "";
+  private claiming = false;
   private timer?: ReturnType<typeof setInterval>;
 
   constructor(readonly options: NoticerOptions) {
@@ -100,19 +101,42 @@ export class Noticer {
     let result;
     try {
       result = await this.options.api.notices();
+      if (result.rewardBox > 0 && await this.claimRewards()) result = await this.options.api.notices();
     } catch {
       return;
     }
     if (this.disposed) return;
-    this.notices = result.notices;
+    // Rewards are taken automatically, so they never open the bubble.
+    this.notices = result.notices.filter(notice => notice.kind !== "rewardBox");
     this.page = Math.min(this.page, Math.max(0, this.notices.length - 1));
-    const key = JSON.stringify(this.notices);
-    if (auto && key !== this.seen && this.notices.length && !this.suspended) {
+    // Only admin notices open the bubble; quest reminders wait for the button.
+    const important = this.notices.filter(notice => notice.kind === "notice");
+    if (auto && JSON.stringify(important) !== this.seen && important.length && !this.suspended) {
       this.page = 0;
       await this.show();
     } else {
       this.view?.render();
     }
+  }
+
+  /** Take everything waiting in the 奖励箱; what fails stays there for the next poll or a manual claim. */
+  private async claimRewards(): Promise<boolean> {
+    if (this.claiming) return false;
+    this.claiming = true;
+    let claimed = false;
+    try {
+      const { api } = this.options;
+      const box = await api.rewardBox();
+      const ids = box.entries.map(entry => entry.id);
+      const page = Math.max(1, box.page);
+      for (let start = 0; start < ids.length && !this.disposed; start += page) {
+        await api.claimRewardBox(ids.slice(start, start + page));
+        claimed = true;
+      }
+    } catch { /* Left in the box. */ } finally {
+      this.claiming = false;
+    }
+    return claimed;
   }
 
   hide(): void {
@@ -122,7 +146,7 @@ export class Noticer {
 
   private async show(): Promise<void> {
     if (this.disposed || this.suspended) return;
-    this.seen = JSON.stringify(this.notices);
+    this.seen = JSON.stringify(this.notices.filter(notice => notice.kind === "notice"));
     const view = this.view ?? await (this.loading ??= this.load());
     if (!view || this.disposed || this.suspended) return;
     this.shown = true;

@@ -265,7 +265,7 @@ test("原版商城布局（shopTabs）：推荐无全部、默认新商品；卡
   assert.deepEqual(tab(RECOMMEND_TAB).subTabs.map(sub => sub.name), ["新商品", "热门商品", "活动"]);
   assert.equal(tab(RECOMMEND_TAB).defaultSubTab, "new");
   assert.deepEqual(tab("kartBody").subTabs.map(sub => sub.id),
-    [ALL_SUB_TAB, "engineXun", "engineV1", "engineEtc", "strengthen", "tunningXun"]);
+    [ALL_SUB_TAB, "engineXun", "engineV1", "engine7", "engine6", "engine5", "engine4", "engine3", "engine2", "engine1", "strengthen", "tunningXun"]);
   assert.equal(tab("kartBody").defaultSubTab, ALL_SUB_TAB);
   assert.deepEqual(tab("character").subTabs, []);
   assert.equal(tab("character").defaultSubTab, ALL_SUB_TAB);
@@ -274,7 +274,13 @@ test("原版商城布局（shopTabs）：推荐无全部、默认新商品；卡
   assert.deepEqual(names(queryShop(index, query({ tab: RECOMMEND_TAB, subTab: "hotItem" }))), ["SVIP通行证手杖", "尖锋6.5"]);
   // 全部: every SubCat's cards first, then the rest (current cards, named, newest first).
   assert.deepEqual(names(queryShop(index, query({ tab: "kartBody" }))), ["爆烈 E2", "尖锋6.5", "oldKart (5)"]);
-  assert.deepEqual(names(index.list("kartBody", "engineEtc")), ["尖锋6.5", "oldKart (5)"]);
+  // 其他引擎 is split by engine generation; together the tabs still hold every older kart.
+  const older = [7, 6, 5, 4, 3, 2, 1].flatMap(grade => {
+    const list = index.list("kartBody", `engine${grade}`);
+    assert.ok(list.every(entry => entry.item.engineGrade === grade));
+    return names(list);
+  });
+  assert.deepEqual(older.sort(), ["尖锋6.5", "oldKart (5)"].sort());
   assert.deepEqual(index.list("kartBody", "engineV1"), []);
   assert.deepEqual(names(index.list("equip")), ["粉红色心型气球", "SVIP通行证手杖", "翠绿炫光"]);
   assert.deepEqual(names(index.list("equip", "etc")), ["SVIP通行证手杖", "翠绿炫光"]);

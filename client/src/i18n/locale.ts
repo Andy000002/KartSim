@@ -156,33 +156,14 @@ export function resourceText<T>(entries: readonly T[], attribute: (entry: T, nam
   return undefined;
 }
 
-/** Keep the switch available on the loading and login screens as well as in game. */
-export function installLanguagePicker(doc: Document = document): void {
+/** The game is fixed to Chinese: no picker, and a language saved earlier is reset once. */
+export function installFixedLanguage(doc: Document = document): void {
+  if (gameLocale() !== "zh-CN") {
+    setGameLocale("zh-CN");
+    // Texts read while the modules loaded are still in the old language.
+    if (gameLocale() === "zh-CN") doc.defaultView?.location.reload();
+  }
   doc.documentElement.lang = gameLocale();
   doc.title = tr("KartSim 开发版");
   doc.querySelector("#app")?.setAttribute("aria-label", tr("KartSim 游戏画面"));
-  if (doc.querySelector(".ks-language-picker")) return;
-  const picker = doc.createElement("div");
-  picker.className = "ks-language-picker";
-  const label = doc.createElement("label");
-  label.textContent = tr("语言");
-  const select = doc.createElement("select");
-  select.setAttribute("aria-label", tr("语言"));
-  for (const [locale, name] of [["zh-CN", "中文"], ["en", "英文"], ["ko", "韩文"]] as const) {
-    const option = doc.createElement("option");
-    option.value = locale;
-    option.textContent = tr(name);
-    select.append(option);
-  }
-  select.value = gameLocale();
-  select.addEventListener("change", () => {
-    setGameLocale(select.value as GameLocale);
-    doc.defaultView?.location.reload();
-  });
-  label.append(select);
-  picker.append(label);
-  const style = doc.createElement("style");
-  style.textContent = `.ks-language-picker{position:fixed;top:max(52px,calc(env(safe-area-inset-top) + 52px));right:max(12px,env(safe-area-inset-right));z-index:2147483647;color:#fff;background:rgba(8,19,37,.88);border:1px solid rgba(255,255,255,.3);border-radius:8px;padding:5px 8px;font:13px/1.4 Arial,sans-serif;box-shadow:0 2px 8px #0006}.ks-language-picker label{display:flex;align-items:center;gap:7px}.ks-language-picker select{font:inherit;background:#fff;color:#172238;border:0;border-radius:4px;padding:3px 5px;max-width:130px}`;
-  doc.head.append(style);
-  doc.body.append(picker);
 }

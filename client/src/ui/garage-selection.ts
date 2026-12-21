@@ -1,3 +1,4 @@
+import { CHARACTER_FAMILIES, characterFamily } from "../resources/character-family";
 import { garageItemDisplayEnabled, vehicleCatalogDisplayEnabled } from "../resources/vehicle-display-settings";
 import { tr } from "../i18n/locale";
 import {
@@ -12,6 +13,7 @@ export interface GarageCatalogItem {
   category?: number;
   systemKey?: string;
   kartType?: number;
+  engineGrade?: number;
   identityClass?: string;
   internalId?: string;
   path?: string;
@@ -172,18 +174,40 @@ const decorationTabs = [
   { key: "plate", value: "plate", kind: "plate" },
 ];
 
+/** Engine generations in the item table (engineGrade), oldest first. */
+export const garageEngineTabs = [
+  { key: "engine1", value: "engine1", grade: 1, label: "PRO" },
+  { key: "engine2", value: "engine2", grade: 2, label: "SR" },
+  { key: "engine3", value: "engine3", grade: 3, label: "Z7" },
+  { key: "engine4", value: "engine4", grade: 4, label: "HT" },
+  { key: "engine5", value: "engine5", grade: 5, label: "HT+" },
+  { key: "engine6", value: "engine6", grade: 6, label: "9" },
+  { key: "engine7", value: "engine7", grade: 7, label: "X" },
+  { key: "engine8", value: "engine8", grade: 8, label: "V1" },
+  { key: "engine9", value: "engine9", grade: 9, label: "迅" },
+] as const;
+
 export function garageSubTabs(host: GarageSelectionHost): Array<{
   key: string; value: string; kind?: string;
 }> {
+  if (host.category === "speedKart" || host.category === "itemKart") return [
+    { key: "whole", value: "whole" },
+    ...garageEngineTabs.map(({ key, value }) => ({ key, value })),
+    ...(host.category === "speedKart" ? [{ key: "legacyMuseum", value: "legacyMuseum" }] : []),
+  ];
   if (host.category === "kart") return [
     { key: "whole", value: "whole" },
     { key: "itemKart", value: "itemKart" },
     { key: "speedkart", value: "speedkart" },
-    ...(!host.options.stockKartSelection ? [{ key: "legacyMuseum", value: "legacyMuseum" }] : []),
+    ...(!host.options.stockKartSelection ? [
+      ...garageEngineTabs.map(({ key, value }) => ({ key, value })),
+      { key: "legacyMuseum", value: "legacyMuseum" },
+    ] : []),
   ];
   if (host.category === "character") return [
     { key: "whole", value: "whole" },
     { key: "character", value: "character" },
+    ...CHARACTER_FAMILIES.map(({ id }) => ({ key: `rider:${id}`, value: `rider:${id}` })),
     { key: "pet", value: "pet" },
     { key: "flyingPet", value: "flyingPet" },
   ];
@@ -238,11 +262,17 @@ export function garageCategoryItems<Item extends GarageCatalogItem>(
     if (host.subCategory === "flyingPet") return flyingPets;
     if (host.subCategory === "pet") return [];
     if (host.subCategory === "character") return host.options.catalog.characters;
+    if (host.subCategory.startsWith("rider:")) return host.options.catalog.characters
+      .filter(item => characterFamily(item) === host.subCategory.slice(6));
     return [...host.options.catalog.characters, ...flyingPets];
   }
-  const karts = host.options.catalog.karts.filter(item => !deps.blockedKartItem(item.itemId) && vehicleCatalogDisplayEnabled(item));
+  const kartType = host.category === "itemKart" ? 1 : host.category === "speedKart" ? 2 : undefined;
+  const karts = host.options.catalog.karts.filter(item => !deps.blockedKartItem(item.itemId) &&
+    vehicleCatalogDisplayEnabled(item) && (kartType === undefined || item.kartType === kartType));
   if (host.subCategory === "itemKart") return karts.filter(item => item.kartType === 1);
   if (host.subCategory === "speedkart") return karts.filter(item => item.kartType === 2);
+  const engine = garageEngineTabs.find(tab => tab.value === host.subCategory);
+  if (engine) return karts.filter(item => item.engineGrade === engine.grade);
   if (host.subCategory === "legacyMuseum") {
     return karts.filter(item => item.identityClass === "legacy-system-family");
   }

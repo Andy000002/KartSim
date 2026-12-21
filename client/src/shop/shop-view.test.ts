@@ -151,17 +151,16 @@ test("原版 stage_window@cn：1080 高的屏幕上按原版锚点摆放，没�
     // The lobby top bar shows the wallet and Esc or the taskbar leave: no curCash panel, no close button.
     assert.equal(shop.root.querySelector("[data-name=curCash]"), null);
     assert.equal(shop.root.querySelector(".ks-shop-close"), null);
-    // itemCatTab: the six original tabs; 礼包 and 使用 have nothing to sell.
+    // itemCatTab: karts by type, no 推荐 or 礼包; 使用 has nothing to sell.
     const tabs = shop.tabs();
-    assert.deepEqual(tabs.map(tab => tab.text()), ["推荐", "卡丁车", "角色", "礼包", "装备", "使用"]);
-    assert.deepEqual(tabs.map(tab => tab.getAttribute("aria-disabled")), [null, null, null, "true", null, "true"]);
-    assert.deepEqual(tabs.map(tab => px(tab, "left")), [-8, 75, 158, 241, 324, 407]);
+    assert.deepEqual(tabs.map(tab => tab.text()), ["竞速车", "道具车", "角色", "装备", "使用"]);
+    assert.deepEqual(tabs.map(tab => tab.getAttribute("aria-disabled")), [null, null, null, null, "true"]);
+    assert.deepEqual(tabs.map(tab => px(tab, "left")), [-8, 75, 158, 241, 324]);
     assert.equal(tabs[0]!.getAttribute("aria-selected"), "true");
-    // 推荐: its SubCats without 全部, opening on 新商品 (shopTabs defaultSubTab).
+    // 竞速车 opens first, on 全部.
     const subTabs = () => shop.subTabs().map(tab => tab.text());
-    assert.deepEqual(subTabs(), ["新商品", "热门商品", "活动"]);
     assert.equal(shop.subTabs()[0]!.getAttribute("aria-selected"), "true");
-    assert.deepEqual(shop.keys(), ["3:10", "16:364", "26:2"], "the 新商品 cards in card order");
+    assert.deepEqual(shop.keys(), ["3:10", "3:5"], "speed karts only");
     assert.deepEqual(shopGridCell(0), { x: 3, y: 3 });
     assert.deepEqual(shopGridCell(4), { x: 237, y: 201 });
     const kart = shop.card("3:10");
@@ -176,9 +175,10 @@ test("原版 stage_window@cn：1080 高的屏幕上按原版锚点摆放，没�
     assert.equal(kart.querySelector("[data-name=giveGift]")!.text(), "赠送");
     // The title bar's "i" on 点券 kart cards.
     assert.equal(kart.querySelector("[data-name=detailBtn]")!.hidden, false);
-    assert.equal(shop.card("26:2").querySelector("[data-name=detailBtn]")!.hidden, true);
     // 人气 and 新品 marks; the discounted card: struck 400 → 360 with the blue 9折 flag.
     assert.equal(kart.querySelector(".ks-shop-mark")!.dataset.mark, "hot");
+    tabs[3]!.click();
+    assert.equal(shop.card("26:2").querySelector("[data-name=detailBtn]")!.hidden, true);
     assert.equal(shop.card("26:2").querySelector(".ks-shop-mark")!.dataset.mark, "new");
     const svip = shop.card("16:364");
     assert.equal(svip.querySelector(".ks-shop-mark")!.dataset.mark, "discount");
@@ -188,29 +188,34 @@ test("原版 stage_window@cn：1080 高的屏幕上按原版锚点摆放，没�
     assert.equal(svip.querySelector("[data-name=preprice]")!.text(), "400");
     assert.equal(svip.querySelector("[data-name=discprice]")!.text(), "360");
     assert.equal(svip.querySelector("[data-name=discount]")!.hidden, false);
-    // 热门商品.
-    shop.subTabs()[1]!.click();
-    assert.deepEqual(shop.keys(), ["16:364", "3:10"]);
-    // 卡丁车: 全部 then the engine SubCats; empty ones are shown but disabled.
-    tabs[1]!.click();
-    assert.deepEqual(subTabs(), ["全部", "迅 引擎", "V1 引擎", "其他引擎", "改装部件", "强化材料"]);
+    // 竞速车: 全部 then the engine SubCats; empty ones are shown but disabled.
+    tabs[0]!.click();
+    assert.deepEqual(subTabs(), ["全部", "迅 引擎", "V1 引擎", "X", "9", "HT+", "HT", "Z7", "SR", "PRO", "改装部件", "强化材料"]);
     assert.deepEqual(shop.subTabs().map(tab => tab.getAttribute("aria-disabled")),
-      [null, null, "true", null, "true", "true"]);
-    assert.deepEqual(shop.subTabs().map(tab => px(tab, "left")), [-7, 75, 159, 243, 327, 411]);
-    // 全部: the SubCats' cards first (迅 引擎's 爆烈 E2), then the rest of the tab.
-    assert.deepEqual(shop.keys(), ["3:20", "3:10", "3:5"]);
+      [null, "true", "true", "true", "true", "true", "true", "true", null, null, "true", "true"]);
+    // Twelve tabs share the row in order, without overlapping.
+    const lefts = shop.subTabs().map(tab => px(tab, "left"));
+    assert.equal(lefts[0], -7);
+    assert.ok(lefts.every((left, i) => i === 0 || left >= lefts[i - 1]! + px(shop.subTabs()[i - 1]!, "width") - 1));
+    shop.subTabs()[2]!.click();
+    assert.deepEqual(shop.keys(), ["3:10", "3:5"], "an empty SubCat cannot be chosen");
+    shop.subTabs()[8]!.click();
+    assert.deepEqual(shop.keys(), ["3:10"]);
+    shop.subTabs()[9]!.click();
+    assert.deepEqual(shop.keys(), ["3:5"]);
+    // 道具车: the same generations without the kart part SubCats.
+    tabs[1]!.click();
+    assert.deepEqual(subTabs(), ["全部", "迅 引擎", "V1 引擎", "X", "9", "HT+", "HT", "Z7", "SR", "PRO"]);
+    assert.deepEqual(shop.keys(), ["3:20"]);
     assert.equal(shop.card("3:20").dataset.currency, "lucci");
     assert.equal(shop.card("3:20").querySelector("[data-name=detailBtn]")!.hidden, true);
-    shop.subTabs()[2]!.click();
-    assert.deepEqual(shop.keys(), ["3:20", "3:10", "3:5"], "an empty SubCat cannot be chosen");
-    shop.subTabs()[3]!.click();
-    assert.deepEqual(shop.keys(), ["3:10", "3:5"]);
-    // 角色 has no SubCats: an empty row.
+    // 角色 by original rider.
     tabs[2]!.click();
-    assert.deepEqual(subTabs(), []);
+    assert.deepEqual(subTabs(), ["全部", "宝宝", "皮蛋", "黑妞", "雯雯", "小乖", "茜茜", "蓝蓝", "胖墩", "海盗船长", "黑杰克", "其他", "测试"]);
+    shop.subTabs()[2]!.click();
     assert.deepEqual(shop.keys(), ["1:2"]);
-    tabs[3]!.click();
-    assert.equal(shop.toast(), "礼包暂未开放");
+    tabs[4]!.click();
+    assert.equal(shop.toast(), "使用暂未开放");
     assert.equal(tabs[2]!.getAttribute("aria-selected"), "true");
     // The scrollbar stays beside the grid like the original's.
     assert.equal(shop.named("itemListBar").hidden, false);
@@ -456,19 +461,21 @@ test("试穿：点卡片在 3D 车手上试穿并打勾，再点取消，初始�
       card.querySelector("[data-name=selected]")!.hidden ? "" : card.dataset.key);
     shop.face("3:10").click();
     assert.deepEqual(stage.calls, ["tryOn 3:10"]);
-    assert.deepEqual(selected(), ["3:10", "", ""]);
+    assert.deepEqual(selected(), ["3:10", ""]);
     assert.equal(shop.face("3:10").getAttribute("aria-pressed"), "true");
     // The aura cannot be worn by this stage: nothing changes.
+    shop.tabs()[3]!.click();
     shop.face("26:2").click();
     assert.equal(shop.toast(), "该道具暂时无法试穿预览");
-    assert.deepEqual(selected(), ["3:10", "", ""]);
+    shop.tabs()[0]!.click();
+    assert.deepEqual(selected(), ["3:10", ""]);
     shop.face("3:10").click();
     assert.deepEqual(stage.calls.slice(-1), ["takeOff 3:10"]);
-    assert.deepEqual(selected(), ["", "", ""]);
+    assert.deepEqual(selected(), ["", ""]);
     shop.face("3:10").click();
     shop.named("reset").click();
     assert.deepEqual(stage.calls.slice(-1), ["reset"]);
-    assert.deepEqual(selected(), ["", "", ""]);
+    assert.deepEqual(selected(), ["", ""]);
   } finally {
     shop.close();
   }
@@ -485,7 +492,7 @@ test("滚轮按行翻页（linePaging）：一次一行，滚动条随之移动"
   })) as never[]);
   const shop = await openTestShop([], [], { catalog });
   try {
-    shop.named("itemCatTab").querySelectorAll("[role=tab]")[4]!.click();
+    shop.named("itemCatTab").querySelectorAll("[role=tab]")[3]!.click();
     const first = shop.keys();
     assert.equal(first.length, 9);
     const scroll = shop.named("itemListBar");
@@ -533,7 +540,7 @@ test("搜索：搜索按钮打开输入框（最多 10 个字），回车查找�
     assert.equal(shop.named("itemCatTab").querySelector("[aria-selected=true]"), null);
     shop.press("Escape");
     assert.equal(input.value, "");
-    assert.deepEqual(shop.keys(), ["3:10", "16:364", "26:2"]);
+    assert.deepEqual(shop.keys(), ["3:10", "3:5"]);
     assert.equal(shop.closes(), 0, "Esc in the search box does not close the shop");
   } finally {
     shop.close();

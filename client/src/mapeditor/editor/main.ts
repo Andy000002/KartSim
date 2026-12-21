@@ -1,4 +1,4 @@
-import { installLanguagePicker, tr } from "../../i18n/locale";
+import { installFixedLanguage, tr } from "../../i18n/locale";
 /**
  * 地图工坊入口（client/editor.html）：读取与游戏相同的资源（同源 OPFS 缓存），
  * 装上游戏外观，再打开编辑器。
@@ -15,7 +15,7 @@ import { loadCatalog } from "../catalog";
 import { openNewMapWizard } from "./wizard";
 
 installLocalMultiplayerConfig();
-installLanguagePicker();
+installFixedLanguage();
 document.title = `${tr("地图工坊")} · KartSim`;
 
 const root = document.getElementById("editor")!;
