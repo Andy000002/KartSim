@@ -226,6 +226,9 @@ type Lobby struct {
 	rooms   map[string]*room
 	order   []*room // creation order, like the Java LinkedHashMap
 	clients map[string]*Client
+	// latencyProbes / latencyStats: race latency probes (latency.go), keyed raceID/playerID.
+	latencyProbes map[string]latencyProbe
+	latencyStats  map[string]*latencyStats
 	pending map[*Client]pendingHello // hellos claiming presence
 	closed  bool
 	// handoffs (RaceHost) maps the handed-off rooms to their IDs; claiming
@@ -470,6 +473,11 @@ func (l *Lobby) dispatch(c *Client, typ string, in Request, check *ownershipChec
 		return l.awardMotion(c, in)
 	case "item":
 		return l.itemCommand(c, in)
+	case "latency-reply":
+		if latencyProbesEnabled {
+			return l.latencyReply(c, in)
+		}
+		return nil, fail(http.StatusBadRequest, "UNSUPPORTED_COMMAND")
 	case "node-latency":
 		if l.home != nil {
 			return l.nodeLatency(c, in)
@@ -1766,6 +1774,7 @@ func (l *Lobby) beginRace(roomID, raceID string) {
 	r.phase = "racing"
 	r.revision++
 	l.broadcastRoom(r, nil)
+	l.startLatencyProbes(r)
 }
 
 func (l *Lobby) loadFailed(c *Client, in Request) (obj, error) {
