@@ -5,19 +5,27 @@
 export interface CharacterFamily { readonly id: string; readonly name: string }
 
 const FAMILIES: readonly (CharacterFamily & { pattern: RegExp })[] = [
-  // The MapleStory crossover comes first: it includes a 宝宝 version.
-  { id: "maple", name: "枫之谷", pattern: /pinkbin|^(tobenHero|slimeDao|yeti|orchid|lucid)$/ },
-  { id: "bazzi", name: "宝宝", pattern: /bazzi|ranyangyang/i },
+  // Crossovers come first: they include versions of the riders below.
+  { id: "collab", name: "联名", pattern: new RegExp([
+    "pinkbin|^(tobenHero|slimeDao|yeti|orchid|lucid)$", // MapleStory
+    "^(sonic|superSonic|knuckles|tails)$", // Sonic
+    "^mabi_", // Mabinogi
+    "^(neooptimus|galvatronR|twoTopLockdown|bazzi_bumblebee|nemesisLodumani|soundWaveMobi|ratchetTiera|ren_drift|brawlMos|uni_hound)$", // Transformers
+    "_F4$", // F4
+    "^(xi|may|ran)yangyang$", // Pleasant Goat
+    "^CSO_", // Counter-Strike Online
+  ].join("|")) },
+  { id: "bazzi", name: "宝宝", pattern: /bazzi/i },
   { id: "tiera", name: "茜茜", pattern: /tiera/i },
-  { id: "neo", name: "尼欧", pattern: /(^|_)neo(?![a-z])|Neo(?![a-z])|^neooptimus/ },
+  { id: "neo", name: "尼欧", pattern: /(^|_)neo(?![a-z])|Neo(?![a-z])/ },
   { id: "kero", name: "凯罗", pattern: /kero/i },
   { id: "narin", name: "奈琳", pattern: /narin/i },
 ];
 
 /** Tab order: the chosen riders, everyone else, then test and unnamed items. */
 export const CHARACTER_FAMILIES: readonly CharacterFamily[] = [
-  ...FAMILIES.filter(({ id }) => id !== "maple").map(({ id, name }) => ({ id, name })),
-  { id: "maple", name: "枫之谷" }, { id: "other", name: "其他" }, { id: "test", name: "测试" },
+  ...FAMILIES.filter(({ id }) => id !== "collab").map(({ id, name }) => ({ id, name })),
+  { id: "collab", name: "联名" }, { id: "other", name: "其他" }, { id: "test", name: "测试" },
 ];
 
 export function characterFamily(item: { internalId?: string; title?: string; name?: string }): string {

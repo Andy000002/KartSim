@@ -11,15 +11,15 @@ test("characters group under their original rider", () => {
   assert.equal(of("run_dizini", "气喘呼呼的黑妞 Toons"), "other");
   assert.equal(of("dogUni", "狗狗小乖"), "other");
   assert.equal(of("neo_2014", "NEW尼欧"), "neo");
-  assert.equal(of("brawlMos", "吵闹小强"), "other");
+  assert.equal(of("brawlMos", "吵闹小强"), "collab");
   assert.equal(of("neoul", "奈尔"), "other");
   assert.equal(of("snowmanFairyKero", "雪人凯罗"), "kero");
   assert.equal(of("narin_donut", "侍应生奈琳"), "narin");
-  assert.equal(of("bazzi_pinkbin", "品克缤宝宝"), "maple");
-  assert.equal(of("slimeDao", "绿水灵皮蛋"), "maple");
+  assert.equal(of("bazzi_pinkbin", "品克缤宝宝"), "collab");
+  assert.equal(of("slimeDao", "绿水灵皮蛋"), "collab");
   assert.equal(of("marid_noble", "贵族蓝蓝"), "other");
   assert.equal(of("neoul_Unicorn", "独角兽睡衣奈尔"), "other");
-  assert.equal(of("xiyangyang", "羊羊皮蛋"), "other");
+  assert.equal(of("xiyangyang", "羊羊皮蛋"), "collab");
   assert.equal(of("zhindaru", "阿哥"), "other");
   assert.equal(of("run_dao", "勇往直前的皮蛋 X test"), "test");
   assert.equal(of("daejuni", "daejuni (99)"), "test");
@@ -35,6 +35,6 @@ test("every catalog character lands in exactly one listed tab", () => {
     assert.ok(counts.has(id));
     counts.set(id, counts.get(id)! + 1);
   }
-  assert.deepEqual(["maple", "kero", "narin"].map(id => counts.get(id)), [7, 3, 3]);
+  assert.deepEqual(["collab", "kero", "narin"].map(id => counts.get(id)), [35, 3, 3]);
   assert.equal([...counts.values()].reduce((a, b) => a + b), characters.length);
 });
