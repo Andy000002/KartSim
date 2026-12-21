@@ -211,7 +211,7 @@ test("原版 stage_window@cn：1080 高的屏幕上按原版锚点摆放，没�
     assert.equal(shop.card("3:20").querySelector("[data-name=detailBtn]")!.hidden, true);
     // 角色 by original rider.
     tabs[2]!.click();
-    assert.deepEqual(subTabs(), ["全部", "宝宝", "皮蛋", "黑妞", "雯雯", "小乖", "茜茜", "蓝蓝", "胖墩", "海盗船长", "黑杰克", "其他", "测试"]);
+    assert.deepEqual(subTabs(), ["全部", "宝宝", "皮蛋", "黑妞", "雯雯", "小乖", "茜茜", "尼欧", "吉米", "小强", "关羽", "其他", "测试"]);
     shop.subTabs()[2]!.click();
     assert.deepEqual(shop.keys(), ["1:2"]);
     tabs[4]!.click();

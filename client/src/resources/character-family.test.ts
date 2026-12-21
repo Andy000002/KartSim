@@ -10,6 +10,10 @@ test("characters group under their original rider", () => {
   assert.equal(of("heroDao", "皮蛋超人"), "dao");
   assert.equal(of("run_dizini", "气喘呼呼的黑妞 Toons"), "dizni");
   assert.equal(of("dogUni", "狗狗小乖"), "uni");
+  assert.equal(of("neo_2014", "NEW尼欧"), "neo");
+  assert.equal(of("brawlMos", "吵闹小强"), "mos");
+  assert.equal(of("neoul", "奈尔"), "other");
+  assert.equal(of("marid_noble", "贵族蓝蓝"), "other");
   assert.equal(of("neoul_Unicorn", "独角兽睡衣奈尔"), "other");
   assert.equal(of("xiyangyang", "羊羊皮蛋"), "dao");
   assert.equal(of("zhindaru", "阿哥"), "other");

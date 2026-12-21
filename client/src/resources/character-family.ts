@@ -11,10 +11,10 @@ const FAMILIES: readonly (CharacterFamily & { pattern: RegExp })[] = [
   { id: "wonwon", name: "雯雯", pattern: /wonwon/i },
   { id: "uni", name: "小乖", pattern: /(^|_)uni(?![a-z])|Uni(?![a-z])/ },
   { id: "tiera", name: "茜茜", pattern: /tiera/i },
-  { id: "marid", name: "蓝蓝", pattern: /marid/i },
-  { id: "kephi", name: "胖墩", pattern: /kephi/i },
-  { id: "lodumani", name: "海盗船长", pattern: /lodumani/i },
-  { id: "twoTop", name: "黑杰克", pattern: /twotop/i },
+  { id: "neo", name: "尼欧", pattern: /(^|_)neo(?![a-z])|Neo(?![a-z])|^neooptimus/ },
+  { id: "mobi", name: "吉米", pattern: /mobi/i },
+  { id: "mos", name: "小强", pattern: /(^|_)mos(?![a-z])|Mos(?![a-z])/ },
+  { id: "kwanwoo", name: "关羽", pattern: /kwanwoo/i },
 ];
 
 /** Tab order: the riders with the most versions, everyone else, then test and unnamed items. */
