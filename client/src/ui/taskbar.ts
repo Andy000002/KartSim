@@ -84,6 +84,9 @@ function drawCentered(context: CanvasRenderingContext2D, image: TaskbarImage, re
     rect.y + (rect.height - image.height) * 0.5);
 }
 
+/** Rewards are claimed automatically and quests need no reminder, so their buttons are not shown. */
+export const HIDDEN_TASKBAR_BUTTONS: ReadonlySet<string> = new Set(["goRewardBox", "questDialog"]);
+
 const BUTTON_LABELS: Record<string, string> = {
   multiplay: "多人游戏", singleplay: "单人游戏", "마이룸": "小屋",
   "상점": "商店", "파츠": "车库", club: "俱乐部",
@@ -141,7 +144,8 @@ export class Taskbar {
       width: "100%", height: "100%", imageRendering: "pixelated",
     });
     this.element.append(this.canvas);
-    assets.buttons.forEach(button => this.appendButton(button));
+    for (const button of assets.buttons)
+      if (!HIDDEN_TASKBAR_BUTTONS.has(button.name)) this.appendButton(button);
     options.root.append(this.element);
     this.resizeObserver = new ResizeObserver(() => this.render());
     this.resizeObserver.observe(options.root);
@@ -251,6 +255,7 @@ export class Taskbar {
     this.context.imageSmoothingEnabled = true;
     this.context.drawImage(this.assets.background.image, 0, 0);
     for (const button of this.assets.buttons) {
+      if (HIDDEN_TASKBAR_BUTTONS.has(button.name)) continue;
       const frame = this.actionFor(button.name)
         ? buttonFrame(button.name, this.hovered, this.pressed)
         : 3;
