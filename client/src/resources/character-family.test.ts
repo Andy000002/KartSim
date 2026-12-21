@@ -13,6 +13,10 @@ test("characters group under their original rider", () => {
   assert.equal(of("neo_2014", "NEW尼欧"), "neo");
   assert.equal(of("brawlMos", "吵闹小强"), "other");
   assert.equal(of("neoul", "奈尔"), "other");
+  assert.equal(of("snowmanFairyKero", "雪人凯罗"), "kero");
+  assert.equal(of("narin_donut", "侍应生奈琳"), "narin");
+  assert.equal(of("bazzi_pinkbin", "品克缤宝宝"), "maple");
+  assert.equal(of("slimeDao", "绿水灵皮蛋"), "maple");
   assert.equal(of("marid_noble", "贵族蓝蓝"), "other");
   assert.equal(of("neoul_Unicorn", "独角兽睡衣奈尔"), "other");
   assert.equal(of("xiyangyang", "羊羊皮蛋"), "other");
@@ -31,5 +35,6 @@ test("every catalog character lands in exactly one listed tab", () => {
     assert.ok(counts.has(id));
     counts.set(id, counts.get(id)! + 1);
   }
+  assert.deepEqual(["maple", "kero", "narin"].map(id => counts.get(id)), [7, 3, 3]);
   assert.equal([...counts.values()].reduce((a, b) => a + b), characters.length);
 });

@@ -211,8 +211,8 @@ test("原版 stage_window@cn：1080 高的屏幕上按原版锚点摆放，没�
     assert.equal(shop.card("3:20").querySelector("[data-name=detailBtn]")!.hidden, true);
     // 角色 by original rider.
     tabs[2]!.click();
-    assert.deepEqual(subTabs(), ["全部", "宝宝", "茜茜", "尼欧", "其他", "测试", "飞行宠物", "宠物"]);
-    shop.subTabs()[4]!.click();
+    assert.deepEqual(subTabs(), ["全部", "宝宝", "茜茜", "尼欧", "凯罗", "奈琳", "枫之谷", "其他", "测试", "飞行宠物", "宠物"]);
+    shop.subTabs()[7]!.click();
     assert.deepEqual(shop.keys(), ["1:2"]);
     tabs[4]!.click();
     assert.equal(shop.toast(), "使用暂未开放");
