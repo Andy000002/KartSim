@@ -28,3 +28,13 @@ test("the item window searches in either script", () => {
   const host = { searchQuery: "凱羅", options: {}, categoryItems: () => [item] } as any;
   assert.deepEqual(filteredGarageItems(host), [item]);
 });
+
+test("the shop lists pets and flying pets in their own tabs", () => {
+  const index = new ShopIndex(parseShopCatalog(JSON.parse(readFileSync(
+    new URL("../../../server-go/internal/data/economy/catalog.json", import.meta.url), "utf8"))));
+  for (const [kind, count] of [["flyingPet", 126], ["pet", 203]] as const) {
+    const list = index.list("character", kind);
+    assert.equal(list.length, count);
+    assert.ok(list.every(entry => entry.item.kind === kind));
+  }
+});

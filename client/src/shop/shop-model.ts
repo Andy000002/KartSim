@@ -316,8 +316,12 @@ export class ShopIndex {
     const list = this.list(tab.id);
     for (const { id } of CHARACTER_FAMILIES) this.lists.set(`${tab.id}/${id}`,
       list.filter(({ item }) => item.kind === "character" && characterFamily(item) === id));
+    // The original mall sells pets under 角色 too.
+    const pets = ["flyingPet", "pet"];
+    for (const kind of pets) this.lists.set(`${tab.id}/${kind}`, list.filter(({ item }) => item.kind === kind));
     return [{ ...tab, defaultSubTab: ALL_SUB_TAB, subTabs: [{ id: ALL_SUB_TAB, name: ALL_SUB_TAB_NAME },
-      ...CHARACTER_FAMILIES.map(({ id, name }) => ({ id, name: tr(name) }))] }];
+      ...CHARACTER_FAMILIES.map(({ id, name }) => ({ id, name: tr(name) })),
+      ...pets.map(id => ({ id, name: SUB_TAB_NAMES[id]! }))] }];
   }
 
   private indexKartTypes(): ShopTabEntry[] {
