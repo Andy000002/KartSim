@@ -142,8 +142,8 @@ func TestLateJoinerLeavingKeepsRace(t *testing.T) {
 	assertEqual(t, raceOf(room)["raceId"], raceID)
 }
 
-// A racer who left and came back waits like a late joiner: it cannot race
-// and nobody waits for it, neither to finish nor to return.
+// A racer who left and came back is like a late joiner: it may drive on its
+// own (dropin.go) and nobody waits for it, neither to finish nor to return.
 func TestRejoinedLeaverIsOutOfRace(t *testing.T) {
 	h := newHarness(t)
 	alice, bob, carol := h.connect("Alice"), h.connect("Bob"), h.connect("Carol")
@@ -151,13 +151,11 @@ func TestRejoinedLeaverIsOutOfRace(t *testing.T) {
 	h.clock.Advance(20 * time.Second)
 	h.must(carol, leaveRequest(roomID))
 	h.command(carol, map[string]any{"type": "join", "roomId": roomID})
-	assertEqual(t, h.errorCode(carol, finishRequest(roomID, raceID, 20_000)), "NOT_RACE_PARTICIPANT")
+	assertEqual(t, h.errorCode(carol, finishRequest(roomID, raceID, 20_000)), "RACE_NOT_RUNNING")
 
 	h.must(alice, finishRequest(roomID, raceID, 20_000))
 	room := h.command(bob, finishRequest(roomID, raceID, 20_100))
 	assertEqual(t, room["phase"], "finished")
-	assertEqual(t, h.errorCode(carol, map[string]any{"type": "return-room", "roomId": roomID,
-		"raceId": raceID}), "NOT_RACE_PARTICIPANT")
 	h.must(alice, map[string]any{"type": "return-room", "roomId": roomID, "raceId": raceID})
 	room = h.command(bob, map[string]any{"type": "return-room", "roomId": roomID, "raceId": raceID})
 	assertEqual(t, room["phase"], "open")
@@ -296,12 +294,15 @@ func TestLoadTimeoutDropsOnlySlowRacers(t *testing.T) {
 	h.must(alice, loadedRequest(roomID, raceID))
 	h.must(bob, loadedRequest(roomID, raceID))
 	h.clock.Advance(90 * time.Second)
-	room := object(h.sink(carol).last(t)["room"])
+	room := object(h.sink(alice).last(t)["room"])
 	assertEqual(t, room["phase"], "countdown")
 	assertEqual(t, raceOf(room)["loadedIds"], []any{alice.playerID, bob.playerID})
-	assertEqual(t, h.errorCode(carol, loadedRequest(roomID, raceID)), "NOT_RACE_PARTICIPANT")
 	h.clock.Advance(countdown)
-	assertEqual(t, object(h.sink(carol).last(t)["room"])["phase"], "racing")
+	assertEqual(t, object(h.sink(alice).last(t)["room"])["phase"], "racing")
+	// The slow racer goes on loading and then drives on its own (dropin.go).
+	assertEqual(t, object(h.sink(carol).last(t)["room"])["phase"], "loading")
+	assertEqual(t, h.command(carol, loadedRequest(roomID, raceID))["phase"], "countdown")
+	assertEqual(t, raceOf(object(h.sink(alice).last(t)["room"]))["loadedIds"], []any{alice.playerID, bob.playerID})
 }
 
 // Roadblock: a load failure or timeout cancels the start only when the

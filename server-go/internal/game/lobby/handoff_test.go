@@ -52,6 +52,11 @@ func (f *handoffFakes) Handoff(_ context.Context, handoff contract.RoomHandoff,
 	return plan, nil
 }
 
+func (f *handoffFakes) LateTicket(handoffID string, m contract.RoomMember) string {
+	return f.node.sign(ticket.Claims{Guest: true, Nickname: m.Name, PlayerID: m.PlayerID,
+		Use: ticket.UseRace, Handoff: handoffID})
+}
+
 func (f *handoffFakes) CityHost(_ context.Context, player CityPlayer) (NodeEntry, error) {
 	return NodeEntry{NodeID: testNodeID, Name: "测试节点", Ticket: f.node.sign(ticket.Claims{Guest: true,
 		Nickname: player.Name, PlayerID: player.PlayerID, Use: ticket.UseCity})}, nil
@@ -162,14 +167,11 @@ func TestRoomRacesOnANodeAndComesBack(t *testing.T) {
 		aliceHost["ticket"] == bobHost["ticket"] || g.fakes.latency[aliceID][testNodeID] != 35 {
 		t.Fatalf("race-host %v %v latency %v", aliceHost, bobHost, g.fakes.latency)
 	}
-	// The away room shows as gaming and takes nobody new.
+	// The away room shows as gaming; joining it is TestJoiningARaceOnTheNode's.
 	carol := g.home.connect("Carol")
 	rooms := g.home.must(carol, map[string]any{"type": "list-ordinary", "page": 0})
 	if summary := object(list(rooms["rooms"])[0]); summary["gaming"] != true {
 		t.Fatalf("away room summary %v", summary)
-	}
-	if code := g.home.errorCode(carol, map[string]any{"type": "join", "roomId": roomID}); code != "ROOM_RACING" {
-		t.Fatalf("join of an away room: %s", code)
 	}
 	if code := g.home.errorCode(bob, map[string]any{"type": "ready", "roomId": roomID, "ready": false}); code != "ROOM_NOT_OPEN" {
 		t.Fatalf("mutation of an away room: %s", code)
@@ -337,8 +339,11 @@ func TestRaceTicketChecks(t *testing.T) {
 	outsider := g.node.sign(ticket.Claims{Guest: true, Nickname: "Outsider", PlayerID: newUUID(), Use: ticket.UseRace,
 		Handoff: handoffID})
 	g.enterNode("Player0", host["ticket"].(string))
-	if code := g.node.errorCode(g.node.newClient(), helloRequest("Outsider", outsider)); code != "NOT_RACE_PARTICIPANT" {
-		t.Fatalf("outsider: %s", code)
+	// The lobby signed it: a newcomer (dropin.go), who cannot come without a kart.
+	bare := helloRequest("Outsider", outsider)
+	delete(bare, "equipment")
+	if code := g.node.errorCode(g.node.newClient(), bare); code != "NOT_RACE_PARTICIPANT" {
+		t.Fatalf("outsider without equipment: %s", code)
 	}
 	// A node without RaceHost refuses lobby tickets.
 	plain := newHarness(t)

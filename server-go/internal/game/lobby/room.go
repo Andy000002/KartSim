@@ -3,6 +3,7 @@ package lobby
 import (
 	"encoding/json"
 	"slices"
+	"strings"
 
 	"kartsim/internal/game/cheat"
 	"kartsim/internal/game/itemmode"
@@ -253,6 +254,7 @@ type race struct {
 	gameplay        string
 	trackID         string
 	loadingDeadline int64
+	launchedAt      int64    // when loading began (for the log)
 	roster          []obj    // member snapshots at start
 	rosterIDs       []string // roster player IDs in start order
 	rosterAccounts  map[string]string
@@ -291,6 +293,8 @@ type race struct {
 	// the room, or failed to load (load-failed, loading timeout). The race
 	// goes on without them (not in Java, which cancelled it).
 	outIDs []string
+	// dropIns are the players driving this race on their own (dropin.go).
+	dropIns map[string]*dropIn
 	// rewards are the base exp and lucci of the rewarded racers, set with
 	// the results when the race finishes (ECONOMY.md 2.1) and settled as is;
 	// shownRewards are the same scaled by rates, the data service's reward
@@ -498,4 +502,13 @@ func removeFirst[T comparable](values []T, value T) []T {
 		return slices.Delete(values, i, i+1)
 	}
 	return values
+}
+
+// names lists playerIDs by their nicknames (for the log).
+func (r *race) names(playerIDs []string) string {
+	names := make([]string, 0, len(playerIDs))
+	for _, id := range playerIDs {
+		names = append(names, r.rosterNames[id])
+	}
+	return strings.Join(names, ", ")
 }

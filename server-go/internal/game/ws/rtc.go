@@ -1,6 +1,7 @@
 package ws
 
 import (
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -55,11 +56,13 @@ const (
 	gatherTimeout = 5 * time.Second
 	// openTimeout closes a peer whose control channel never opened.
 	openTimeout = 20 * time.Second
-	// disconnectedGrace lets ICE recover a briefly lost path. It outlasts the
-	// browser's own wait (DISCONNECT_GRACE_MS, 60 s; upstream 3 s and 10 s).
-	disconnectedGrace = 70 * time.Second
-	// iceFailedAfter is how long after "disconnected" ICE gives up for good.
-	iceFailedAfter = 75 * time.Second
+	// racingGrace is how long a racer whose path is lost keeps its place; the
+	// browser drives on alone meanwhile and keeps restarting ICE (session,
+	// below). It outlasts the browser's own wait (DISCONNECT_GRACE_MS, 5 min;
+	// upstream 3 s and 10 s). Outside a race idleGrace applies, so a closed
+	// browser does not hold a seat for long.
+	racingGrace = 5*time.Minute + 10*time.Second
+	idleGrace   = 90 * time.Second
 	// rtcInbox is how many received messages may wait for the reader.
 	rtcInbox = 512
 	// motionBuffered drops motion frames while this much is still unsent:
@@ -77,7 +80,10 @@ func (s *Server) EnableWebRTC(opts RTCOptions) error {
 	engine.SetIncludeLoopbackCandidate(opts.IncludeLoopback)
 	// Browsers hide their host addresses behind mDNS names.
 	engine.SetICEMulticastDNSMode(ice.MulticastDNSModeQueryOnly)
-	engine.SetICETimeouts(5*time.Second, iceFailedAfter, 2*time.Second)
+	engine.SetICETimeouts(5*time.Second, racingGrace, 2*time.Second)
+	// Commands lost in an outage are sent again soon after it, not up to a
+	// minute later.
+	engine.SetSCTPRTOMax(3 * time.Second)
 	if len(opts.PublicIPs) > 0 {
 		for _, ip := range opts.PublicIPs {
 			if net.ParseIP(ip) == nil {
@@ -133,11 +139,19 @@ func (s *Server) serveOffer(w http.ResponseWriter, r *http.Request) {
 	var request struct {
 		Type string `json:"type"`
 		SDP  string `json:"sdp"`
+		// Session (not upstream) restarts ICE on the live connection that got
+		// this secret with its first answer.
+		Session string `json:"session"`
 	}
 	body := http.MaxBytesReader(w, r.Body, maxOfferBytes)
 	if err := json.NewDecoder(body).Decode(&request); err != nil || request.Type != "offer" ||
 		request.SDP == "" || len(request.SDP) > maxSDPBytes {
 		apierr.WriteError(w, apierr.New(http.StatusBadRequest, "INVALID_OFFER"))
+		return
+	}
+
+	if request.Session != "" {
+		s.resume(w, request.Session, request.SDP)
 		return
 	}
 
@@ -196,13 +210,44 @@ func (s *Server) serveOffer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.conns[c] = struct{}{}
+	if s.sessions == nil {
+		s.sessions = map[string]*rtcPeer{}
+	}
+	s.sessions[peer.session] = peer
 	s.wg.Add(1)
 	s.mu.Unlock()
 	go s.runRTC(c, peer)
+	writeAnswer(w, answer, peer.session)
+}
 
+func writeAnswer(w http.ResponseWriter, sdp, session string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
-	_ = json.NewEncoder(w).Encode(map[string]string{"type": "answer", "sdp": answer})
+	_ = json.NewEncoder(w).Encode(map[string]string{"type": "answer", "sdp": sdp, "session": session})
+}
+
+// resume answers an ICE restart: the browser lost its path (or changed
+// network) and offers new candidates for the same connection. DTLS and SCTP
+// go on, so the data channels stay open and lost commands are sent again.
+// 410 tells the browser that the connection is gone for good.
+func (s *Server) resume(w http.ResponseWriter, session, sdp string) {
+	s.mu.Lock()
+	peer := s.sessions[session]
+	s.mu.Unlock()
+	if peer == nil || peer.hasEnded() {
+		s.log.Info("race connection resume refused", "reason", "session gone")
+		apierr.WriteError(w, apierr.New(http.StatusGone, "SESSION_GONE"))
+		return
+	}
+	lost := peer.lostFor(time.Now())
+	answer, err := peer.answer(sdp)
+	if err != nil {
+		s.log.Warn("race connection resume failed", "error", err)
+		apierr.WriteError(w, apierr.New(http.StatusBadRequest, "INVALID_OFFER"))
+		return
+	}
+	s.log.Info("race connection resuming", "lostMs", lost.Milliseconds())
+	writeAnswer(w, answer, session)
 }
 
 // originAllowed is the WebSocket upgrader's origin policy.
@@ -229,6 +274,7 @@ func (s *Server) runRTC(c *conn, peer *rtcPeer) {
 	opened := time.Now()
 	last := time.Now()
 	reason := ""
+	var outage time.Duration // how long the path has been lost
 loop:
 	for {
 		select {
@@ -249,7 +295,26 @@ loop:
 				break loop
 			}
 		case now := <-idle.C:
+			lost := peer.lostFor(now)
 			switch {
+			case lost > 0 && outage == 0:
+				name, phase := s.lobby.Describe(c.client)
+				s.log.Info("race connection path lost", "player", name, "phase", phase)
+			case lost == 0 && outage > 0:
+				name, phase := s.lobby.Describe(c.client)
+				s.log.Info("race connection path recovered", "player", name, "phase", phase,
+					"lostMs", outage.Milliseconds())
+			}
+			outage = lost
+			if lost > 0 {
+				last = now // silence is expected; the grace decides
+				// Its missing motion looks like a jump to the anti-cheat.
+				s.lobby.MarkUnstable(c.client)
+			}
+			switch {
+			case lost > racingGrace, lost > idleGrace && !s.lobby.InRace(c.client):
+				reason = "network path lost"
+				break loop
 			case peer.overflowed():
 				reason = "flooding"
 				s.closeFlooder(c)
@@ -274,6 +339,7 @@ loop:
 	s.disconnect(c)
 	s.mu.Lock()
 	delete(s.conns, c)
+	delete(s.sessions, peer.session)
 	s.mu.Unlock()
 }
 
@@ -293,13 +359,16 @@ type rtcPeer struct {
 	inbox chan rtcMessage
 	ended chan struct{}
 
-	mu       sync.Mutex
-	open     bool
-	flooded  bool
-	stopped  bool
-	lostWait *time.Timer
-	losses   int    // times ICE lost the path
-	reason   string // why the peer ended
+	session     string     // the secret that lets the browser restart ICE
+	negotiating sync.Mutex // one offer at a time
+
+	mu      sync.Mutex
+	open    bool
+	flooded bool
+	stopped bool
+	lostAt  time.Time // since when the path is lost; zero while it is not
+	losses  int       // times ICE lost the path
+	reason  string    // why the peer ended
 }
 
 func newRTCPeer(api *webrtc.API, opts Options) (*rtcPeer, error) {
@@ -322,7 +391,7 @@ func newRTCPeer(api *webrtc.API, opts Options) (*rtcPeer, error) {
 		return nil, err
 	}
 	p := &rtcPeer{pc: pc, control: control, motion: motion, limit: uint64(opts.SendBufferLimit),
-		inbox: make(chan rtcMessage, rtcInbox), ended: make(chan struct{})}
+		inbox: make(chan rtcMessage, rtcInbox), ended: make(chan struct{}), session: rand.Text()}
 	control.OnOpen(func() {
 		p.mu.Lock()
 		p.open = true
@@ -344,25 +413,23 @@ func newRTCPeer(api *webrtc.API, opts Options) (*rtcPeer, error) {
 	})
 	pc.OnConnectionStateChange(func(state webrtc.PeerConnectionState) {
 		switch state {
-		case webrtc.PeerConnectionStateFailed, webrtc.PeerConnectionStateClosed:
+		case webrtc.PeerConnectionStateClosed:
 			p.end("peer " + state.String())
-		case webrtc.PeerConnectionStateDisconnected:
+		case webrtc.PeerConnectionStateDisconnected, webrtc.PeerConnectionStateFailed:
+			// Failed too can come back: an ICE restart revives it.
 			p.mu.Lock()
-			if p.lostWait == nil && !p.stopped {
+			if p.lostAt.IsZero() && p.open {
 				p.losses++
-				p.lostWait = time.AfterFunc(disconnectedGrace, func() {
-					if p.pc.ConnectionState() == webrtc.PeerConnectionStateDisconnected {
-						p.end("network path lost")
-					}
-				})
+				p.lostAt = time.Now()
 			}
+			neverOpened := !p.open
 			p.mu.Unlock()
+			if neverOpened && state == webrtc.PeerConnectionStateFailed {
+				p.end("peer " + state.String())
+			}
 		case webrtc.PeerConnectionStateConnected:
 			p.mu.Lock()
-			if p.lostWait != nil {
-				p.lostWait.Stop()
-				p.lostWait = nil
-			}
+			p.lostAt = time.Time{}
 			p.mu.Unlock()
 		}
 	})
@@ -372,6 +439,8 @@ func newRTCPeer(api *webrtc.API, opts Options) (*rtcPeer, error) {
 // answer applies the browser's offer and returns the node's answer with
 // every candidate gathered.
 func (p *rtcPeer) answer(offer string) (string, error) {
+	p.negotiating.Lock()
+	defer p.negotiating.Unlock()
 	if !strings.Contains(offer, "m=application") {
 		return "", errors.New("offer without data channels")
 	}
@@ -424,6 +493,22 @@ func (p *rtcPeer) lossCount() int {
 	return p.losses
 }
 
+// lostFor is how long the path has been lost; 0 while it works.
+func (p *rtcPeer) lostFor(now time.Time) time.Duration {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.lostAt.IsZero() {
+		return 0
+	}
+	return max(now.Sub(p.lostAt), 1)
+}
+
+func (p *rtcPeer) hasEnded() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.stopped
+}
+
 func (p *rtcPeer) end(reason string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -432,9 +517,6 @@ func (p *rtcPeer) end(reason string) {
 	}
 	p.stopped = true
 	p.reason = reason
-	if p.lostWait != nil {
-		p.lostWait.Stop()
-	}
 	close(p.ended)
 }
 

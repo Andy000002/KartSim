@@ -21,8 +21,10 @@ func TestLateJoinerWaitsWithoutBlockingTheRace(t *testing.T) {
 
 	room = h.command(late, map[string]any{"type": "join", "roomId": roomID})
 	assertEqual(t, len(list(room["members"])), 3)
-	assertEqual(t, h.errorCode(late, map[string]any{"type": "loaded",
-		"roomId": roomID, "raceId": raceID}), "NOT_RACE_PARTICIPANT")
+	// It drives on its own (dropin.go); the racers' race waits only for them.
+	assertEqual(t, h.command(late, map[string]any{"type": "loaded",
+		"roomId": roomID, "raceId": raceID})["phase"], "countdown")
+	assertEqual(t, len(list(raceOf(object(h.sink(racers[0]).last(t)["room"]))["loadedIds"])), 0)
 	for _, racer := range racers {
 		room = h.command(racer, map[string]any{"type": "loaded",
 			"roomId": roomID, "raceId": raceID})

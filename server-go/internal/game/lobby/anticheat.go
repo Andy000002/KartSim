@@ -126,7 +126,7 @@ func (l *Lobby) cheated(r *room, c *Client, v *cheat.Violation) bool {
 	}
 	rc := r.race
 	action := contract.AntiCheatLog
-	if v.Action == cheat.ActionKick {
+	if v.Action == cheat.ActionKick && !c.unstable {
 		action = contract.AntiCheatKick
 	}
 	l.log.Warn("anti-cheat", "action", action, "check", v.Code, "detail", v.Detail, "player", c.playerID,

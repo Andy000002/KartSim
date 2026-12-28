@@ -272,15 +272,16 @@ func TestStaleLoadingTimerLeavesTheNextRaceAlone(t *testing.T) {
 	// Not in Java (which cancelled the race, LOAD_TIMEOUT): the racer who has
 	// not loaded drops out and the other starts.
 	h.clock.Advance(10 * time.Second)
-	latest = object(h.sink(players[1]).last(t)["room"])
+	latest = object(h.sink(players[0]).last(t)["room"])
 	assertEqual(t, latest["phase"], "countdown")
 	assertEqual(t, raceOf(latest)["raceId"], secondRace)
 	assertEqual(t, raceOf(latest)["loadedIds"], []any{players[0].playerID})
 	if _, ok := latest["raceError"]; ok {
 		t.Fatal("started race carries a race error")
 	}
-	assertEqual(t, h.errorCode(players[1], map[string]any{"type": "loaded", "roomId": roomID,
-		"raceId": secondRace}), "NOT_RACE_PARTICIPANT")
+	// It drives on its own once loaded (dropin.go).
+	assertEqual(t, h.command(players[1], map[string]any{"type": "loaded", "roomId": roomID,
+		"raceId": secondRace})["phase"], "countdown")
 }
 
 func TestBroadcastRecipients(t *testing.T) {

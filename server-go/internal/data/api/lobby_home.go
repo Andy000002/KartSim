@@ -62,6 +62,7 @@ type lobbyHome struct {
 type handoffRecord struct {
 	handoff   contract.RoomHandoff
 	nodeID    string
+	node      cache.Node
 	createdAt time.Time
 	claimed   bool
 }
@@ -114,12 +115,25 @@ func (h *lobbyHome) Handoff(ctx context.Context, handoff contract.RoomHandoff,
 			Nickname: m.Name, GM: m.GM, PlayerID: m.PlayerID, Use: ticket.UseRace, Handoff: handoff.HandoffID})
 	}
 	h.mu.Lock()
-	h.handoffs[handoff.HandoffID] = &handoffRecord{handoff: handoff, nodeID: node.NodeID, createdAt: h.a.now()}
+	h.handoffs[handoff.HandoffID] = &handoffRecord{handoff: handoff, nodeID: node.NodeID, node: node, createdAt: h.a.now()}
 	h.mu.Unlock()
 	h.a.log.Info("room handed to a game node", "room", handoff.Room.RoomID, "handoff", handoff.HandoffID,
 		"node", node.NodeID, "racers", len(handoff.Room.Members), "latency", choice.logLatency(),
 		"scores", choice.logScores())
 	return plan, nil
+}
+
+// LateTicket admits a player who joined the room while it races.
+func (h *lobbyHome) LateTicket(handoffID string, m contract.RoomMember) string {
+	h.mu.Lock()
+	record := h.handoffs[handoffID]
+	h.mu.Unlock()
+	if record == nil {
+		return ""
+	}
+	h.a.log.Info("player joins a room mid-race", "handoff", handoffID, "node", record.nodeID, "player", m.Name)
+	return h.sign(record.node, ticket.Claims{Guest: m.AccountID == "", AccountID: m.AccountID,
+		Nickname: m.Name, GM: m.GM, PlayerID: m.PlayerID, Use: ticket.UseRace, Handoff: handoffID})
 }
 
 // CityHost sends a player to the 卡丁城 node everyone goes to

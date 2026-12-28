@@ -3,6 +3,9 @@ import { reloadIfOutdatedEntry } from "./app/boot-support";
 import { installLocalMultiplayerConfig } from "./multiplayer/local-config";
 import { installStartupLoadingSkin } from "./ui/startup-loading-skin";
 import { installFixedLanguage } from "./i18n/locale";
+import { installClientErrorLog } from "./app/client-error-log";
+
+installClientErrorLog(window);
 
 // A page from a stale cache reloads into the current build while the game is still loading.
 void reloadIfOutdatedEntry();

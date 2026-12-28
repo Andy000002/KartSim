@@ -80,6 +80,7 @@ func (l *Lobby) RelayMotion(c *Client, frame []byte) {
 		l.relayBrawlMotion(r, c, frame)
 		return
 	}
+	l.relayToDropIns(r, sender, frame)
 	recipientMask := int(frame[motionMaskOffset])
 	for _, m := range r.members {
 		if m.playerID == c.playerID || recipientMask&(1<<raceMotionSlot(r, m)) == 0 ||

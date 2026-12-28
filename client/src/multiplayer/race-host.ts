@@ -52,6 +52,8 @@ export interface RaceHostLobby {
   /** The game node connection of the race under way. */
   raceClient?: NodeClient;
   raceRoomId?: string;
+  /** Not in the release: the lobby connection was lost mid-race; runs once the race is over. */
+  lobbyLost?: () => void;
   /** The node said its room went home; its close is expected. */
   raceHomeComing?: boolean;
   /** The game node connection of the 卡丁城. */
@@ -117,6 +119,9 @@ export function restoreLobbyClient(host: RaceHostLobby): void {
   host.raceHomeComing = false;
   if (host.lobbyClient && !host.cityClient) host.client = host.lobbyClient;
   race?.dispose();
+  const lobbyLost = host.lobbyLost;
+  host.lobbyLost = undefined;
+  lobbyLost?.();
 }
 
 /** The lobby sent the room's node: race there. */

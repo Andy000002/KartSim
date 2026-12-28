@@ -128,6 +128,27 @@ func (l *Lobby) finishLatencyProbes(roomID, raceID string) {
 
 func itoa(v int64) string { return strconv.FormatInt(v, 10) }
 
+// InRace reports whether the connection's player is in a race that loads,
+// counts down or runs.
+func (l *Lobby) InRace(c *Client) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	r := l.rooms[c.roomID]
+	if r != nil && r.dropIn(c.playerID) != nil {
+		return true
+	}
+	return r != nil && r.race != nil && r.race.inRoster(c.playerID) && !r.race.isOut(c.playerID) &&
+		(r.phase == "loading" || r.phase == "countdown" || r.phase == "racing")
+}
+
+// MarkUnstable notes that the connection lost its path for a while: the
+// anti-cheat then only records what it finds (cheated).
+func (l *Lobby) MarkUnstable(c *Client) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	c.unstable = true
+}
+
 // Describe names a connection's player and its room's phase (for the log line
 // of a lost race connection); both are empty before hello.
 func (l *Lobby) Describe(c *Client) (name, phase string) {

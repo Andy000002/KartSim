@@ -1,3 +1,5 @@
+import { reportRaceError } from "./race-error-report";
+import { keepPathAlive } from "./client-resume";
 import { sanitizeIceServers } from "./http";
 import { PeerMesh } from "./peer-mesh";
 import { PROTOCOL_VERSION, ROOM_RULESET } from "./protocol";
@@ -51,11 +53,12 @@ export interface ClientConnectDependencies {
 /** How long "auto" waits for the data channels before taking the WebSocket. */
 const FALLBACK_OPEN_MS = 8_000;
 
-/** Not in the release (3 s): how long a lost path may take to come back. The
- * node keeps the player a little longer (rtc.go, disconnectedGrace). */
-export const DISCONNECT_GRACE_MS = 60_000;
+/** Not in the release (3 s): how long a lost path may take to come back; the
+ * player drives on alone meanwhile. The node keeps a racer a little longer
+ * (rtc.go, racingGrace). */
+export const DISCONNECT_GRACE_MS = 300_000;
 /** Unanswered pings in a row (one every 10 s) that end the connection (1 in the release). */
-export const MAX_MISSED_PINGS = 6;
+export const MAX_MISSED_PINGS = 30;
 
 /** The WebRTC channels did not open; nothing was sent to the game server yet. */
 export class WebRtcUnavailableError extends Error {
@@ -123,9 +126,12 @@ export async function connectGameClient(host: ClientConnectionHost, offerUrl: st
   // client's listeners stay for the WebSocket); afterwards it ends the client.
   const early = dependencies.fallback === true;
   let helloSent = false;
+  // The node's secret for restarting ICE on this connection (absent on older nodes).
+  let resumeSession: string | undefined;
   const fail = (reason = "connect failed") => {
     if (host.peer !== peer) return;
     console.warn(`Race connection ended: ${reason}`);
+    if (helloSent) reportRaceError("connection", `ended: ${reason}`);
     if (early && !helloSent) retirePeer(host, peer);
     else host.dispose();
   };
@@ -137,12 +143,15 @@ export async function connectGameClient(host: ClientConnectionHost, offerUrl: st
   host.motion = motion;
   motion.binaryType = "arraybuffer";
   motion.onmessage = event => {
-    if (host.peer === peer) host.acceptMotion(event.data);
+    if (host.peer !== peer) return;
+    host.heardAt = Date.now();
+    host.acceptMotion(event.data);
   };
   motion.onclose = () => fail("motion channel closed");
 
   control.onmessage = event => {
     if (host.peer !== peer) return;
+    host.heardAt = Date.now();
     let raw: unknown;
     try { raw = JSON.parse(String(event.data)); }
     catch { host.dispose(); return; }
@@ -151,17 +160,12 @@ export async function connectGameClient(host: ClientConnectionHost, offerUrl: st
   control.onclose = () => fail("control channel closed");
   peer.onconnectionstatechange = () => {
     if (host.peer !== peer) return;
-    if (peer.connectionState === "disconnected") {
-      host.disconnectTimer ??= setTimeout(() => {
-        if (host.peer === peer && peer.connectionState === "disconnected")
-          fail(`path lost for ${DISCONNECT_GRACE_MS} ms`);
-      }, DISCONNECT_GRACE_MS);
-    } else {
-      clearTimeout(host.disconnectTimer);
-      host.disconnectTimer = undefined;
-      if (peer.connectionState === "failed" || peer.connectionState === "closed")
-        fail(`peer ${peer.connectionState}`);
+    if (peer.connectionState === "closed" || (peer.connectionState === "failed" && !resumeSession)) {
+      fail(`peer ${peer.connectionState}`);
+      return;
     }
+    keepPathAlive(host, peer, { offerUrl, session: resumeSession, fetchImpl, fail,
+      graceMs: DISCONNECT_GRACE_MS });
   };
 
   let deadline: ReturnType<typeof setTimeout> | undefined;
@@ -204,6 +208,8 @@ export async function connectGameClient(host: ClientConnectionHost, offerUrl: st
       throw new Error("Invalid answer");
     }
     if (host.peer !== peer) throw new Error("Connection cancelled");
+    const { session } = answer as { session?: unknown };
+    if (typeof session === "string") resumeSession = session;
     await peer.setRemoteDescription({ type: "answer",
       sdp: (answer as { sdp: string }).sdp });
     await open;
@@ -259,7 +265,9 @@ export async function connectGameClient(host: ClientConnectionHost, offerUrl: st
     // One late answer is not a lost connection: MAX_MISSED_PINGS in a row must fail.
     let missed = 0;
     host.heartbeat = setInterval(() => {
+      if (host.pathLost) { missed = 0; return; }
       void ping().then(() => { missed = 0; }, () => {
+        if (host.pathLost) return;
         if (host.peer === peer && ++missed >= MAX_MISSED_PINGS)
           fail(`${missed} pings unanswered`);
       });

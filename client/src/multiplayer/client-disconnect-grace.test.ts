@@ -52,16 +52,18 @@ async function connected() {
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
 test("a path that comes back within the grace keeps the race", async t => {
-  t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"] });
   const { peer, state } = await connected();
+  const pass = async (ms: number) => {
+    for (let at = 0; at < ms; at += 1_000) { t.mock.timers.tick(1_000); await settle(); }
+  };
   peer.change("disconnected");
-  t.mock.timers.tick(DISCONNECT_GRACE_MS - 1);
+  await pass(DISCONNECT_GRACE_MS - 10_000);
   peer.change("connected");
-  t.mock.timers.tick(DISCONNECT_GRACE_MS);
-  await settle();
+  await pass(DISCONNECT_GRACE_MS);
   assert.equal(state.closed, 0);
   peer.change("disconnected");
-  t.mock.timers.tick(DISCONNECT_GRACE_MS);
+  await pass(DISCONNECT_GRACE_MS + 10_000);
   assert.equal(state.closed, 1);
 });
 

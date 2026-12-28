@@ -425,10 +425,10 @@ func TestItemRequestChecksAndSequence(t *testing.T) {
 	ir.send(a, "hit", hit(map[string]any{"useId": 0, "itemId": 37, "hazardId": 2}))
 	assertEqual(t, itemEvents(t, h, b), []map[string]any{want})
 
-	// Racers out of the race and late joiners cannot send item requests.
+	// Late joiners drive on their own (dropin.go), once they have loaded.
 	h.command(late, map[string]any{"type": "join", "roomId": roomID})
 	assertEqual(t, h.errorCode(late, map[string]any{"type": "item", "roomId": roomID, "raceId": raceID,
-		"sequence": 1, "action": "swap"}), "NOT_RACE_PARTICIPANT")
+		"sequence": 1, "action": "swap"}), "RACE_NOT_RUNNING")
 }
 
 // teamItemRace starts an item team race of a1, b1, a2, b2 (players 0..3;

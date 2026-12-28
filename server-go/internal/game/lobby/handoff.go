@@ -34,6 +34,10 @@ type Home interface {
 	// CityHost picks a node for a player entering the city (卡丁城) and
 	// signs its ticket. Called without the lobby lock.
 	CityHost(ctx context.Context, player CityPlayer) (NodeEntry, error)
+	// LateTicket (not upstream) signs a ticket for a member who joined the
+	// room after it was handed off; "" when the handoff is over. Called with
+	// the lobby lock held.
+	LateTicket(handoffID string, member contract.RoomMember) string
 }
 
 // HandoffPlan is where a handed-off room races: the node and each member's
@@ -201,7 +205,11 @@ func (l *Lobby) handedOff(roomID, handoffID string, plan HandoffPlan, err error)
 	for _, m := range r.members {
 		session := l.clients[m.playerID]
 		token := plan.Tickets[m.playerID]
-		if session == nil || token == "" {
+		if token == "" {
+			l.admitToRace(r.id, m.playerID) // joined while the node was chosen
+			continue
+		}
+		if session == nil {
 			continue
 		}
 		event := obj{{"type", "race-host"}, {"roomId", r.id}, {"nodeId", plan.Node.NodeID},
@@ -457,12 +465,14 @@ func (l *Lobby) attachRacer(c *Client, handoffID string) ([]byte, error) {
 	}
 	m := r.member(c.playerID)
 	if m == nil {
-		return nil, errNoRace()
+		if m = l.seatNewcomer(c, r); m == nil {
+			return nil, errNoRace()
+		}
 	}
 	c.roomID = r.id
 	c.equipment = m.equipment
 	c.initial = m.initial
-	return encode(roomReply(r)), nil
+	return encode(l.roomReplyFor(r, c.playerID)), nil
 }
 
 // sendHome returns a handed-off room to the lobby: its race is over, it was

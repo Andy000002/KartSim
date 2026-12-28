@@ -1,4 +1,5 @@
 import { MAX_MISSED_PINGS } from "./client-connect";
+import { reportRaceError } from "./race-error-report";
 import { receiveGameControlEvent } from "./client-control-receiver";
 import type { ClientConnectDependencies, ClientConnectionHost,
   ServerControlEvent } from "./client-connect";
@@ -75,6 +76,7 @@ export async function connectWebSocketGameClient(host: ClientConnectionHost,
 
   socket.addEventListener("message", event => {
     if (host.peer !== session) return;
+    host.heardAt = Date.now();
     if (typeof event.data !== "string") {
       host.acceptMotion(event.data);
       return;
@@ -84,8 +86,11 @@ export async function connectWebSocketGameClient(host: ClientConnectionHost,
     catch { host.dispose(); return; }
     receiveGameControlEvent(host, value, dependencies.validateControlMessage, now);
   });
-  socket.addEventListener("close", () => {
-    if (host.peer === session) host.dispose();
+  socket.addEventListener("close", event => {
+    if (host.peer !== session) return;
+    if (host.playerId) reportRaceError("connection",
+      `WebSocket ended: ${event?.code ?? "?"} ${event?.reason ?? ""}`);
+    host.dispose();
   });
 
   let deadline: ReturnType<typeof setTimeout> | undefined;
@@ -119,7 +124,9 @@ export async function connectWebSocketGameClient(host: ClientConnectionHost,
     let missed = 0;
     host.heartbeat = setInterval(() => {
       void ping().then(() => { missed = 0; }, () => {
-        if (host.peer === session && ++missed >= MAX_MISSED_PINGS) host.dispose();
+        if (host.peer !== session || ++missed < MAX_MISSED_PINGS) return;
+        reportRaceError("connection", `WebSocket ended: ${missed} pings unanswered`);
+        host.dispose();
       });
     }, 10_000);
     rememberConnectedClient(host);

@@ -49,6 +49,7 @@ type rtcClient struct {
 	texts    chan map[string]any
 	binaries chan []byte
 	closed   chan struct{}
+	session  string // lets the client restart ICE
 }
 
 func dialRTC(t *testing.T, offerURL string) *rtcClient {
@@ -99,7 +100,7 @@ func dialRTC(t *testing.T, offerURL string) *rtcClient {
 		t.Fatal(err)
 	}
 	defer response.Body.Close()
-	var answer struct{ Type, SDP string }
+	var answer struct{ Type, SDP, Session string }
 	if response.StatusCode != http.StatusOK || json.NewDecoder(response.Body).Decode(&answer) != nil ||
 		answer.Type != "answer" {
 		t.Fatalf("offer: HTTP %d %+v", response.StatusCode, answer)
@@ -112,6 +113,7 @@ func dialRTC(t *testing.T, offerURL string) *rtcClient {
 	case <-time.After(10 * time.Second):
 		t.Fatal("control channel did not open")
 	}
+	c.session = answer.Session
 	return c
 }
 
@@ -228,4 +230,70 @@ func TestShutdownClosesWebRTCPeers(t *testing.T) {
 	case <-time.After(20 * time.Second):
 		t.Fatal("the client's control channel stayed open")
 	}
+}
+
+// A browser that lost its path restarts ICE with its session secret: the
+// connection, its channels and the player go on.
+func TestAnICERestartKeepsTheConnection(t *testing.T) {
+	s, offerURL := startRTC(t, true)
+	client := dialRTC(t, offerURL)
+	client.request(t, rtcHello)
+	restart := func(session string) *http.Response {
+		offer, err := client.pc.CreateOffer(&webrtc.OfferOptions{ICERestart: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		gathered := webrtc.GatheringCompletePromise(client.pc)
+		if err := client.pc.SetLocalDescription(offer); err != nil {
+			t.Fatal(err)
+		}
+		<-gathered
+		body, _ := json.Marshal(map[string]string{"type": "offer", "session": session,
+			"sdp": client.pc.LocalDescription().SDP})
+		response, err := http.Post(offerURL, "application/json", bytes.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = response.Body.Close() })
+		return response
+	}
+	if status := restartGone(offerURL, "guess"); status != http.StatusGone {
+		t.Fatalf("unknown session: HTTP %d", status)
+	}
+	for round := range 3 {
+		response := restart(client.session)
+		var answer struct{ SDP string }
+		if response.StatusCode != http.StatusOK || json.NewDecoder(response.Body).Decode(&answer) != nil {
+			t.Fatalf("restart %d: HTTP %d", round, response.StatusCode)
+		}
+		if err := client.pc.SetRemoteDescription(webrtc.SessionDescription{
+			Type: webrtc.SDPTypeAnswer, SDP: answer.SDP}); err != nil {
+			t.Fatal(err)
+		}
+		if clock := client.request(t, `{"type":"clock","clientTick":5,"requestId":"c"}`); clock["type"] != "clock" {
+			t.Fatalf("clock after restart: %v", clock)
+		}
+	}
+	if s.Connections() != 1 {
+		t.Fatalf("connections %d", s.Connections())
+	}
+	_ = client.pc.Close()
+	for deadline := time.Now().Add(20 * time.Second); s.Connections() != 0; time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the closed peer still holds a connection")
+		}
+	}
+	if response := restartGone(offerURL, client.session); response != http.StatusGone {
+		t.Fatalf("ended session: HTTP %d", response)
+	}
+}
+
+func restartGone(offerURL, session string) int {
+	body, _ := json.Marshal(map[string]string{"type": "offer", "session": session, "sdp": "v=0"})
+	response, err := http.Post(offerURL, "application/json", bytes.NewReader(body))
+	if err != nil {
+		return 0
+	}
+	defer response.Body.Close()
+	return response.StatusCode
 }

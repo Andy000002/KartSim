@@ -1,3 +1,4 @@
+import { reportRaceError } from "./race-error-report";
 import { tr } from "../i18n/locale";
 import { cheatKickMessage, cheatKickOf, type CheatKick } from "./cheat-kick";
 import type { LobbyRoom } from "./lobby-actions";
@@ -76,8 +77,15 @@ export function bindLobbyClient(host: LobbyLifecycleHost): void {
     if (typed?.type === "room" && current()) roomCameHome(nodes, typed.room?.roomId);
     if (current() && !nodes.raceClient) measureForRoom(nodes, host.state.room?.roomId);
   });
-  client.onClose(() => {
+  const closed = () => {
     if (host.disposed || !current() || !host.connected) return;
+    // Not in the release (which ended the race too): the race runs on its own
+    // connection to the node, so it goes on; the lobby's loss counts after it.
+    if (nodes.raceClient && !host.cheatKick) {
+      reportRaceError("connection", "lobby lost mid-race; the race goes on");
+      nodes.lobbyLost = closed;
+      return;
+    }
     host.connected = false;
     dropNodeClients(nodes);
     host.startCoordinator?.reset();
@@ -97,7 +105,8 @@ export function bindLobbyClient(host: LobbyLifecycleHost): void {
     if (host.options.onDisconnected) host.options.onDisconnected(kick);
     else if (kick) host.options.status(cheatKickMessage(kick), true);
     else host.options.status(tr("联机服务已断开。请返回单人游戏，再重新进入多人游戏。"), true);
-  });
+  };
+  client.onClose(closed);
 }
 
 export function disposeLobby(host: LobbyLifecycleHost): void {

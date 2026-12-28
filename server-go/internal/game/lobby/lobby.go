@@ -168,6 +168,8 @@ type Client struct {
 	ownership sessionOwnership
 	// kicked: the anti-cheat kicked the session; its connection is closing.
 	kicked bool
+	// unstable: the connection lost its path for a while (MarkUnstable).
+	unstable bool
 	// city is the city line the connection is in (0: none), written by the
 	// city service without the lobby lock (city.go).
 	city atomic.Int32
@@ -193,25 +195,25 @@ func (c *Client) emitSnapshot(roomID string, payload []byte) {
 
 // Lobby owns every room on this node.
 type Lobby struct {
-	nodeID      string
-	clock       Clock
-	wall        func() time.Time
-	presence    Presence
-	tickets     Tickets
-	recorder    Recorder
-	ownership   Ownership
-	allowGuests bool
-	maxPlayers  int
-	maxRooms    int
-	busy        func() bool
-	rates       func() rewards.Rates
-	raceBonus   func() contract.CurrencyAmounts
+	nodeID       string
+	clock        Clock
+	wall         func() time.Time
+	presence     Presence
+	tickets      Tickets
+	recorder     Recorder
+	ownership    Ownership
+	allowGuests  bool
+	maxPlayers   int
+	maxRooms     int
+	busy         func() bool
+	rates        func() rewards.Rates
+	raceBonus    func() contract.CurrencyAmounts
 	trackEnabled func(trackID string) bool
-	customItem  func(trackID string) bool
-	log         *slog.Logger
-	items       *itemmode.Data
-	itemRandom  func() itemmode.Random
-	itemTests   bool
+	customItem   func(trackID string) bool
+	log          *slog.Logger
+	items        *itemmode.Data
+	itemRandom   func() itemmode.Random
+	itemTests    bool
 	// itemChangers gives every item racer unlimited changers
 	// (KART_ITEM_CHANGERS=infinite).
 	itemChangers bool
@@ -229,8 +231,8 @@ type Lobby struct {
 	// latencyProbes / latencyStats: race latency probes (latency.go), keyed raceID/playerID.
 	latencyProbes map[string]latencyProbe
 	latencyStats  map[string]*latencyStats
-	pending map[*Client]pendingHello // hellos claiming presence
-	closed  bool
+	pending       map[*Client]pendingHello // hellos claiming presence
+	closed        bool
 	// handoffs (RaceHost) maps the handed-off rooms to their IDs; claiming
 	// holds the claims in flight.
 	handoffs map[string]string
@@ -428,6 +430,9 @@ func (l *Lobby) Handle(ctx context.Context, c *Client, in Request) (Reply, error
 }
 
 func (l *Lobby) dispatch(c *Client, typ string, in Request, check *ownershipCheck) (obj, error) {
+	if reply, handled, err := l.dropInCommand(c, typ, in); handled {
+		return reply, err
+	}
 	switch typ {
 	case "clock":
 		return l.clockCommand(in)
@@ -699,6 +704,9 @@ func (l *Lobby) admit(c *Client, in Request) (admitted, error) {
 		ad.lobbyHeld, ad.use, ad.handoff = true, claims.Use, claims.Handoff
 		ad.guest, ad.name, ad.accountID = claims.Guest, claims.Nickname, claims.AccountID
 		ad.gm = !claims.Guest && claims.GM
+		if ad.use == ticket.UseRace {
+			l.replaceRacer(ad.accountID, ad.name)
+		}
 		if l.nameTaken(ad.name) || (ad.accountID != "" && l.accountOnline(ad.accountID)) {
 			return ad, fail(http.StatusConflict, "ACCOUNT_ONLINE")
 		}
@@ -953,12 +961,9 @@ func (l *Lobby) join(c *Client, in Request, check *ownershipCheck) (obj, error) 
 	if err != nil {
 		return nil, err
 	}
-	if r.away != nil {
-		// Its members race on a game node; it opens again when they are back.
-		return nil, errRoomRacing()
-	}
-	// A racing room with space can be joined; the newcomer is not in the
-	// frozen roster and waits in the room until the race closes.
+	// A racing room with space can be joined (upstream refuses one that
+	// races on a node with ROOM_RACING); the newcomer is not in the frozen
+	// roster and drives the race on its own (dropin.go) or waits in the room.
 	if r.resourceVersion != c.resourceVersion {
 		return nil, fail(http.StatusBadRequest, "RESOURCE_VERSION_MISMATCH")
 	}
@@ -999,9 +1004,18 @@ func (l *Lobby) join(c *Client, in Request, check *ownershipCheck) (obj, error) 
 	r.members = append(r.members, &member{playerID: c.playerID, name: c.name,
 		accountID: c.accountID, gm: c.gm, slot: slot, team: team, equipment: c.equipment, initial: c.initial})
 	c.roomID = r.id
+	if r.away != nil {
+		// The node goes on counting from the handoff's revision, so it stays.
+		roomID, playerID := r.id, c.playerID
+		l.schedule(50*time.Millisecond, func() { l.admitToRace(roomID, playerID) })
+		return roomReply(r), nil
+	}
+	if dropInOpen(r) {
+		l.addDropIn(r, r.member(c.playerID))
+	}
 	r.revision++
 	l.broadcastRoom(r, c)
-	return roomReply(r), nil
+	return l.roomReplyFor(r, c.playerID), nil
 }
 
 func (l *Lobby) leave(c *Client, in Request) (obj, error) {
@@ -1023,6 +1037,9 @@ func (l *Lobby) leaveInternal(c *Client, existing *room) {
 		return
 	}
 	r.removeMember(c.playerID)
+	if r.race != nil {
+		delete(r.race.dropIns, c.playerID)
+	}
 	r.kickVote = nil
 	if len(r.members) == 0 {
 		l.removeRoom(r)
@@ -1058,6 +1075,8 @@ func (l *Lobby) leaveInternal(c *Client, existing *room) {
 // left before anyone finished.
 func (l *Lobby) racerLeft(r *room, playerID string) {
 	rc := r.race
+	l.log.Info("racer left the race", "room", r.id, "race", rc.id, "phase", r.phase,
+		"player", rc.rosterNames[playerID], "finished", rc.hasFinished(playerID))
 	rc.markOut(playerID)
 	switch {
 	case r.gameplay == "deathmatch" && r.phase == "countdown":
@@ -1618,6 +1637,9 @@ func (l *Lobby) launchRace(r *room, c *Client, check *ownershipCheck) {
 	roomID, raceID := r.id, rc.id
 	l.schedule(time.Duration(loadingWindow)*time.Millisecond,
 		func() { l.loadingTimeout(roomID, raceID) })
+	rc.launchedAt = l.clock.Now()
+	l.log.Info("race loading", "room", r.id, "race", rc.id, "track", rc.trackID, "gameplay", rc.gameplay,
+		"mode", r.mode, "speed", r.speed, "racers", rc.names(rc.rosterIDs))
 	l.broadcastRoom(r, c)
 }
 
@@ -1697,6 +1719,11 @@ func (l *Lobby) loadingTimeout(roomID, raceID string) {
 	for _, id := range racers(r) {
 		if !r.race.isLoaded(id) {
 			r.race.markOut(id)
+			if m := r.member(id); m != nil && dropInOpen(r) {
+				l.addDropIn(r, m) // it may still finish loading and drive
+			}
+			l.log.Warn("racer dropped: loading timed out", "room", r.id, "race", raceID,
+				"player", r.race.rosterNames[id], "track", r.race.trackID)
 		}
 	}
 	l.continueLoading(r, "LOAD_TIMEOUT")
@@ -1715,6 +1742,8 @@ func (l *Lobby) loaded(c *Client, in Request) (obj, error) {
 	rc := r.race
 	if !rc.isLoaded(c.playerID) {
 		rc.loadedIDs = append(rc.loadedIDs, c.playerID)
+		l.log.Info("racer loaded", "room", r.id, "race", rc.id, "player", c.name,
+			"loadMs", l.clock.Now()-rc.launchedAt)
 	}
 	l.startCountdownWhenLoaded(r)
 	r.revision++
@@ -1775,6 +1804,7 @@ func (l *Lobby) beginRace(roomID, raceID string) {
 		return
 	}
 	r.phase = "racing"
+	l.log.Info("race started", "room", r.id, "race", raceID, "racers", r.race.names(racers(r)))
 	r.revision++
 	l.broadcastRoom(r, nil)
 	l.startLatencyProbes(r)
@@ -1793,6 +1823,8 @@ func (l *Lobby) loadFailed(c *Client, in Request) (obj, error) {
 	rc := r.race
 	rc.loadedIDs = removeFirst(rc.loadedIDs, c.playerID)
 	rc.markOut(c.playerID)
+	l.log.Warn("racer dropped: loading failed", "room", r.id, "race", rc.id, "player", c.name,
+		"track", rc.trackID, "loadMs", l.clock.Now()-rc.launchedAt)
 	l.continueLoading(r, "LOAD_FAILED")
 	r.revision++
 	l.broadcastRoom(r, c)
@@ -1850,6 +1882,7 @@ func (l *Lobby) finish(c *Client, in Request) (obj, error) {
 	}
 	rc.finishes = append(rc.finishes, finishRow{playerID: c.playerID, elapsedMs: elapsed,
 		serverAt: l.clock.Now()})
+	l.log.Info("racer finished", "room", r.id, "race", rc.id, "player", c.name, "elapsedMs", elapsed)
 	if rc.finishDeadline == nil {
 		deadline := l.clock.Now() + 10_000
 		rc.finishDeadline = &deadline
@@ -2033,6 +2066,8 @@ func (l *Lobby) finalizeRace(roomID, raceID string) {
 	rc := r.race
 	deadline := l.clock.Now()
 	rc.finishDeadline = &deadline
+	l.log.Info("race over", "room", r.id, "race", rc.id, "finished", len(rc.finishes),
+		"racers", len(rc.rosterIDs), "out", rc.names(rc.outIDs))
 	raceOverAt := deadline + 6_000
 	rc.raceOverAt = &raceOverAt
 	times := map[string]int{}
@@ -2143,6 +2178,7 @@ func (l *Lobby) abortRace(c *Client, in Request) (obj, error) {
 	if r.phase == "finished" {
 		return nil, fail(http.StatusBadRequest, "RACE_NOT_FOUND")
 	}
+	l.log.Info("race aborted by the host", "room", r.id, "race", raceID, "phase", r.phase, "host", c.name)
 	cancelBraveRace(r, "HOST_CANCELLED")
 	for _, m := range r.members {
 		m.ready = false
@@ -2449,6 +2485,9 @@ func (l *Lobby) raceRoom(c *Client, in Request) (*room, error) {
 	if r.race.id != raceID {
 		return nil, fail(http.StatusBadRequest, "RACE_NOT_FOUND")
 	}
+	if d := r.dropIn(c.playerID); d != nil {
+		return d.solo, nil
+	}
 	// A racer out of the race (it left the room and came back, or failed to
 	// load) waits like a late joiner.
 	if !r.race.inRoster(c.playerID) || r.race.isOut(c.playerID) {
@@ -2584,6 +2623,10 @@ func (l *Lobby) broadcastRoom(r *room, except *Client) {
 	payload := encode(roomReply(r))
 	for _, m := range r.members {
 		if recipient := l.clients[m.playerID]; recipient != nil && recipient != except {
+			if r.dropIn(m.playerID) != nil {
+				recipient.emitSnapshot(r.id, encode(l.roomReplyFor(r, m.playerID)))
+				continue
+			}
 			recipient.emitSnapshot(r.id, payload)
 		}
 	}

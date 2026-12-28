@@ -34,9 +34,9 @@ import (
 // Options tune the connections; zero values use the defaults.
 type Options struct {
 	ReadLimit       int64         // 64 KiB per message, also once decompressed
-	ReadTimeout     time.Duration // 90 s without any frame closes the socket
+	ReadTimeout     time.Duration // 5 min without any frame closes the socket (90 s upstream)
 	PingInterval    time.Duration // 30 s
-	WriteTimeout    time.Duration // 5 s per frame, like Spring's send-time limit
+	WriteTimeout    time.Duration // 60 s per frame (5 s upstream), so a stalled path is waited out
 	SendBufferLimit int           // 1 MiB of queued bytes per connection (KART_SEND_BUFFER_BYTES)
 	// MaxConnections caps open sockets, hello'd or not; further upgrades get
 	// HTTP 503 (KART_MAX_CONNECTIONS). Zero means no cap.
@@ -100,6 +100,8 @@ type Server struct {
 	// WebRTC transport (rtc.go): nil until EnableWebRTC.
 	rtc    *webrtc.API
 	rtcMux io.Closer
+	// sessions finds a live peer by its resume secret (rtc.go).
+	sessions map[string]*rtcPeer
 }
 
 // NewServer returns a WebSocket endpoint for l. Browser origins are checked
@@ -109,13 +111,13 @@ func NewServer(l *lobby.Lobby, network *netcfg.Network, opts Options) *Server {
 		opts.ReadLimit = 64 << 10
 	}
 	if opts.ReadTimeout <= 0 {
-		opts.ReadTimeout = 90 * time.Second
+		opts.ReadTimeout = 5 * time.Minute
 	}
 	if opts.PingInterval <= 0 {
 		opts.PingInterval = 30 * time.Second
 	}
 	if opts.WriteTimeout <= 0 {
-		opts.WriteTimeout = 5 * time.Second
+		opts.WriteTimeout = 60 * time.Second
 	}
 	if opts.SendBufferLimit <= 0 {
 		opts.SendBufferLimit = 1 << 20
@@ -281,6 +283,13 @@ func (s *Server) closeRTCMux() {
 }
 
 func (s *Server) readLoop(c *conn) {
+	opened := time.Now()
+	reason := "closed by the node"
+	defer func() {
+		name, phase := s.lobby.Describe(c.client)
+		s.log.Info("WebSocket connection ended", "player", name, "phase", phase, "reason", reason,
+			"openMs", time.Since(opened).Milliseconds())
+	}()
 	socket := c.link.(*wsLink).socket
 	extend := func() { _ = socket.SetReadDeadline(time.Now().Add(s.opts.ReadTimeout)) }
 	socket.SetReadLimit(s.opts.ReadLimit)
@@ -302,6 +311,7 @@ func (s *Server) readLoop(c *conn) {
 	for {
 		kind, data, err := wsdeflate.Read(socket, s.opts.ReadLimit)
 		if err != nil {
+			reason = err.Error()
 			if websocket.IsUnexpectedCloseError(err, websocket.CloseNormalClosure,
 				websocket.CloseGoingAway, websocket.CloseNoStatusReceived) &&
 				!errors.Is(err, net.ErrClosed) {
@@ -599,6 +609,12 @@ func (c *conn) enqueue(f frame) {
 			c.queued -= len(queued.data)
 			return true
 		})
+	}
+	if f.kind == websocket.BinaryMessage && c.queued > c.opts.SendBufferLimit/4 {
+		// Not upstream: a stalled peer needs the newest motion, not all of
+		// it, and must not lose its connection over it.
+		c.mu.Unlock()
+		return
 	}
 	if c.queued+len(data) > c.opts.SendBufferLimit {
 		c.closed = true

@@ -1,3 +1,4 @@
+import { reportRaceError } from "../multiplayer/race-error-report";
 /** Result of assembling one race kart and every object it owns. */
 export interface LoadedVehicleAsset {
   kartItem: any;
@@ -125,6 +126,7 @@ async function optionalOrnament<T>(label: string, load: () => Promise<T>): Promi
     return await load();
   } catch (error) {
     console.warn(`${label} 未能载入，本场不显示：`, error);
+    reportRaceError(`ornament ${label}`, error);
     return undefined;
   }
 }
