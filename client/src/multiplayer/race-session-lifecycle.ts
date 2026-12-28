@@ -1,3 +1,4 @@
+import { reportRaceError } from "./race-error-report";
 import { tr } from "../i18n/locale";
 /** Opens, presents, leaves, and disposes a multiplayer race session. */
 
@@ -203,6 +204,7 @@ export function failRaceSession(host: RaceSessionLifecycleHost,
   error: unknown): void {
   if (host.disposed) return;
   console.error("多人比赛已停止", error);
+  reportRaceError("race", error);
   host.host.status(tr("多人比赛已停止：{value}", { value: String(error instanceof Error
     ? error.message : String(error)) }), true);
   host.resultVisible = false;

@@ -1313,12 +1313,14 @@ function de0(n, e) {
     if (t.kind !== "texture") return { status: "missing" };
     const i = t.name;
     if (!i) return { status: "missing" };
-    for (const r of mk) {
-      const s = n.exactCanonicalCandidates(`${e}/${i}.${r}`);
-      if (s.length === 1) return { status: "found", entry: s[0] };
-      if (s.length > 1)
-        return { status: "unresolved", reason: `${e}/${i}.${r} 有多个候选。` };
-    }
+    // Some ornaments name a locale placeholder (@zz) or no locale and ship @cn/@tw files.
+    for (const o of i.endsWith("@zz") ? [`${i.slice(0, -3)}@cn`, i] : [i, `${i}@cn`])
+      for (const r of mk) {
+        const s = n.exactCanonicalCandidates(`${e}/${o}.${r}`);
+        if (s.length === 1) return { status: "found", entry: s[0] };
+        if (s.length > 1)
+          return { status: "unresolved", reason: `${e}/${o}.${r} 有多个候选。` };
+      }
     return { status: "missing" };
   };
 }
@@ -4551,7 +4553,9 @@ function wn0(n, e, t, i, r, s) {
                 : d === "indiBoostFullFrame"
                   ? j8(h, e.mainFullAlpha)
                   : d === "instAccelBar"
-                    ? j8(sh(xn0(l, mn0), h, e.instantRatio, u), e.barAlpha)
+                    ? mn0.some((p) => l.has(p))
+                      ? j8(sh(xn0(l, mn0), h, e.instantRatio, u), e.barAlpha)
+                      : j8(h, 0) // No gauge layer is up: hide its bar rather than end the race.
                     : d === "instChargerGauge" && e.chargerRatio !== void 0
                       ? BJ(h, e.chargerRatio)
                       : h;

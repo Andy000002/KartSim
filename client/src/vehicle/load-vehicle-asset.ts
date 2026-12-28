@@ -119,6 +119,16 @@ async function loadTachometer(library: any, visual: any, grade: number,
   throw new Error(`${config.type} 的 P3528 Tachometer production owner 尚未闭合。`);
 }
 
+/** An ornament that cannot load is left off the kart instead of ending the race. */
+async function optionalOrnament<T>(label: string, load: () => Promise<T>): Promise<T | undefined> {
+  try {
+    return await load();
+  } catch (error) {
+    console.warn(`${label} 未能载入，本场不显示：`, error);
+    return undefined;
+  }
+}
+
 /** Assembles renderers, physics, audio, effects and equipped accessories. */
 export async function loadVehicleAsset(
   owner: VehicleAssetOwner,
@@ -181,10 +191,12 @@ export async function loadVehicleAsset(
     const driftDecorationId = profileItems[27];
     const driftDecoration = driftDecorationId === 0 ? undefined
       : (await library.timeAttackDecorationItem(27, driftDecorationId)).internalId;
-    driftEffects = await ops.loadDriftEffects(library, owner.assetHost.targetRandom,
+    const loadDrift = (mark: unknown) => ops.loadDriftEffects(library, owner.assetHost.targetRandom,
       ops.makeDriftSetup(runtime.imported.model, scene,
-        body.motorcycleType !== 0, body.effectSetupSelectorByte),
-      driftDecoration);
+        body.motorcycleType !== 0, body.effectSetupSelectorByte), mark);
+    driftEffects = (driftDecoration === undefined ? undefined
+      : await optionalOrnament(`印迹 ${driftDecorationId}`, () => loadDrift(driftDecoration)))
+      ?? await loadDrift(undefined);
     motionBlur = await ops.loadMotionBlur(
       library, runtime.visual, body.normalBoosterTime);
     zetAirEffect = await ops.loadZetAir(library, owner.assetHost.targetRandom);
@@ -214,8 +226,8 @@ export async function loadVehicleAsset(
       const paintId = profileItems[2];
       const wireColor = paintId === 0 ? undefined
         : (await ops.paintColor(library, paintId)).primary;
-      decoration = await ops.loadDecoration(library, item.internalId,
-        environment, stageBinding, { ...item, wireColor });
+      decoration = await optionalOrnament(`气球 ${decorationId}`, () => ops.loadDecoration(
+        library, item.internalId, environment, stageBinding, { ...item, wireColor }));
     }
     for (const [kind, slot] of [
       ["goggle", 8], ["headBand", 11], ["handGearL", 16], ["aura", 26],
@@ -223,10 +235,10 @@ export async function loadVehicleAsset(
       const equippedId = profileItems[slot];
       if (equippedId === 0) continue;
       const item = await library.timeAttackDecorationItem(slot, equippedId);
-      accessories.push({ kind,
-        render: await ops.loadAccessory(library, kind, item.internalId,
-          environment, stageBinding, { convertClientCoordinates: false }),
-      });
+      const render = await optionalOrnament(`${kind} ${equippedId}`, () => ops.loadAccessory(
+        library, kind, item.internalId, environment, stageBinding,
+        { convertClientCoordinates: false }));
+      if (render) accessories.push({ kind, render });
     }
     return {
       kartItem, imported: runtime.imported, visual: runtime.visual,

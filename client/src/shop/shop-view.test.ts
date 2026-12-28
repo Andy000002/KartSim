@@ -396,7 +396,7 @@ test("结果未知的购买：对话框内重试沿用 requestId，关闭后再�
     assert.notEqual(shop.bodies[2]!.requestId, shop.bodies[0]!.requestId,
       "a new dialog never replays an earlier requestId");
     assert.deepEqual({ ...shop.bodies[2], requestId: undefined },
-      { offerId: "s1", requestId: undefined, expectedPrice: 120, expectedCurrency: "coupon" });
+      { offerId: "s2", requestId: undefined, expectedPrice: 216, expectedCurrency: "coupon" });
     assert.equal(shop.modal()!.querySelector(".ks-shop-dialog-message")!.text(), "兑换成功，已放入车库");
   } finally {
     shop.close();
@@ -436,13 +436,13 @@ test("卡片与提示框显示的剩余期限与车库一致", async () => {
     const tip = shop.root.querySelector(".ks-shop-tooltip")!;
     assert.equal(tip.hidden, false);
     assert.equal(tip.querySelector(".ks-shop-tip-owned")!.text(), "剩余 1 天");
-    assert.equal(tip.querySelector("[data-name=stocks]")!.text(), "30天 120点券\n永久 216点券\n30天 2,500金币");
+    assert.equal(tip.querySelector("[data-name=stocks]")!.text(), "永久 216点券");
     assert.equal(card.dataset.active, "true");
     card.fire("pointerleave");
     assert.equal(tip.hidden, true);
     // Buying it again says what happens to the rental.
     shop.buy("3:10").click({ detail: 1 });
-    assert.match(shop.note()!, /^\* 当前剩余 1 天，兑换后到期 \d{4}-\d{2}-\d{2} \d{2}:\d{2}。适当娱乐，理性消费。$/);
+    assert.match(shop.note()!, /^\* 当前剩余 1 天，兑换后变为永久。适当娱乐，理性消费。$/);
   } finally {
     shop.close();
   }

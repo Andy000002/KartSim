@@ -295,7 +295,7 @@ func TestLoadTimeoutDropsOnlySlowRacers(t *testing.T) {
 	roomID, raceID := h.startLoading([]*Client{alice, bob, carol}, "ordinary", 3)
 	h.must(alice, loadedRequest(roomID, raceID))
 	h.must(bob, loadedRequest(roomID, raceID))
-	h.clock.Advance(30 * time.Second)
+	h.clock.Advance(90 * time.Second)
 	room := object(h.sink(carol).last(t)["room"])
 	assertEqual(t, room["phase"], "countdown")
 	assertEqual(t, raceOf(room)["loadedIds"], []any{alice.playerID, bob.playerID})

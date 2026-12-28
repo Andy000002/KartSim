@@ -132,7 +132,7 @@ func TestRaceSnapshotShapeAndTeamSettlement(t *testing.T) {
 		t.Fatalf("loadedIds not an empty list: %s", raceRaw)
 	}
 	raceID := object(decodeObject(t, []byte(started))["room"])["race"].(map[string]any)["raceId"]
-	assertEqual(t, raceOf(object(decodeObject(t, []byte(started))["room"]))["loadingDeadline"], 1_000_000+30_000)
+	assertEqual(t, raceOf(object(decodeObject(t, []byte(started))["room"]))["loadingDeadline"], 1_000_000+90_000)
 	for _, p := range players {
 		h.must(p, map[string]any{"type": "loaded", "roomId": roomID, "raceId": raceID})
 	}
@@ -266,7 +266,7 @@ func TestStaleLoadingTimerLeavesTheNextRaceAlone(t *testing.T) {
 	secondRace := raceOf(room)["raceId"]
 	h.must(players[0], map[string]any{"type": "loaded", "roomId": roomID, "raceId": secondRace})
 	// The first race's timer fires during the second race and must not touch it.
-	h.clock.Advance(20*time.Second + 500*time.Millisecond)
+	h.clock.Advance(80*time.Second + 500*time.Millisecond)
 	latest := object(h.sink(players[1]).last(t)["room"])
 	assertEqual(t, latest["phase"], "loading")
 	// Not in Java (which cancelled the race, LOAD_TIMEOUT): the racer who has

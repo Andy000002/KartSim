@@ -34,6 +34,8 @@ class ResourceXmlCursor {
   get finished(): boolean { return this.position === this.source.length; }
 
   readDeclaration(): void {
+    // One shipped file (firecracker1/param@kr.xml) has a tab before it.
+    this.skipWhitespace();
     if (!this.source.startsWith("<?xml", this.position))
       throw new Error("XML declaration 必须紧跟 UTF-16LE BOM。");
     const end = this.source.indexOf("?>", this.position + 5);

@@ -57,9 +57,10 @@ function magnificationFilter(filter: number) {
 }
 
 function minificationFilter(filter: number, mipFilter: number) {
-  if (filter !== 1 && filter !== 2 && filter !== 3)
+  // 0 (NONE), on nine balloons, head bands and wands, samples like POINT, as for mag.
+  if (filter !== 0 && filter !== 1 && filter !== 2 && filter !== 3)
     throw new Error(`D3DTEXF min ${filter} 尚未映射。`);
-  const linear = filter !== 1;
+  const linear = filter > 1;
   if (mipFilter === 0) return linear ? LinearFilter : NearestFilter;
   if (mipFilter === 1)
     return linear ? LinearMipmapNearestFilter : NearestMipmapNearestFilter;

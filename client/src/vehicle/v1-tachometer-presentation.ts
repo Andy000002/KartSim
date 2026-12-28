@@ -349,6 +349,10 @@ export class V1TachometerPresentation {
       const exceed = exceedPresentation(type, this.exceed, this.exceedSource);
       this.exceed = exceed.state;
       Object.assign(visibility, exceed.visibility);
+      // The Taiwan V1 dashboards have no "usable" gauge layer: keep the plain one
+      // up, or the bar on it has nothing to follow.
+      if (visibility.instAccelGaugeUsable && !this.names.has("instAccelGaugeUsable"))
+        visibility.instAccelGauge = true;
       for (const name of exceed.play)
         if (this.play1SPanelNames.has(name))
           play.push({ name, durationMs: 0, sourceTickMs: frame.sourceTickMs });

@@ -21,6 +21,7 @@ import {
   attr, BmlLayout, chatRuns, findNode, formatString, loadMessengerArt, loadMessengerEmoticons,
   withAttributes, type BmlNode, type MessengerArt, type MessengerEmoticons, type MessengerLibrary, type Rect,
 } from "./messenger-art";
+import { currentInviteText, inviteDisplayText } from "../multiplayer/room-invite";
 import { openAddFriendDialog, openMessengerMessage } from "./messenger-dialogs";
 import {
   BmlDom, editInput, element, part, place, RowTemplate, setImageSeries, setText, setTexture,
@@ -952,16 +953,34 @@ export class MessengerWindow {
 
   // --- Quick menus ------------------------------------------------------------
 
-  /** quickMenu1 for a friend: 对话, 特别关注/取消, 屏蔽, 删除好友 (加入游戏/邀请游戏/查看信息 are not served). */
+  /** quickMenu1 for a friend: 对话, 特别关注/取消, 屏蔽, 删除好友 邀请游戏 (加入游戏/查看信息 are not served). */
   private openFriendMenu(friend: Friend, event: MouseEvent): void {
     const source = this.dom.named("quickMenu1");
     const items: Array<[string, () => void]> = [
       ["selectChat", () => this.openChat(friend)],
       [friend.favorite ? "deleteFavorite" : "addFavorite", () => void this.setFavorite(friend, !friend.favorite)],
+      ["selectInviteGame", () => void this.inviteToRoom(friend)],
       ["selectBlocked", () => void this.block(friend)],
       ["selectDelete", () => void this.remove(friend)],
     ];
     this.openMenu(source, items, event);
+  }
+
+  /** 邀请游戏: a chat line that names the room; the friend's page offers to join it (room-invite.ts). */
+  private async inviteToRoom(friend: Friend): Promise<void> {
+    const text = currentInviteText();
+    if (!text) {
+      await this.notice(tr("请先进入多人游戏房间，|再邀请好友。"));
+      return;
+    }
+    if (friend.presence === "offline") {
+      await this.notice(tr("好友不在线，无法邀请。"));
+      return;
+    }
+    const sent = await this.run(service => service.connection.send(friend.accountId, text));
+    if (!sent) return;
+    this.service?.store.receive(sent, () => true);
+    await this.notice(tr("已邀请 {value}。", { value: friend.nickname }));
   }
 
   private openMenu(source: HTMLElement, items: Array<[string, () => void]>, event: MouseEvent): void {
@@ -1432,7 +1451,7 @@ export class MessengerWindow {
         const self = line.kind === "pending" || line.message.from === me;
         row.dataset.self = String(self);
         const name = self ? this.service?.store.me?.nickname ?? "" : room.nickname;
-        const text = line.kind === "message" ? line.message.text : line.text;
+        const text = inviteDisplayText(line.kind === "message" ? line.message.text : line.text);
         const label = element("span", "ks-m-line-name", `${name} : `);
         row.append(label, ...this.chatContent(text));
         if (line.kind === "message") {

@@ -7,6 +7,7 @@
 import type { BrowserAccountSession } from "../account/browser-session";
 import { MessengerApi } from "./messenger-api";
 import { MessengerConnection, messengerSocketUrl } from "./messenger-connection";
+import { receiveInvite } from "../multiplayer/room-invite";
 import { MessengerStore, type ChatRoom } from "./messenger-store";
 
 export interface MessengerService {
@@ -84,6 +85,7 @@ export function startMessenger(session: BrowserAccountSession): MessengerService
     url: messengerSocketUrl(session.backendOrigin),
     token: () => session.isClosed || session.expired ? undefined : session.sessionToken,
     viewing: room => viewer?.(room) ?? false,
+    onMessage: message => receiveInvite(message, store.friend(message.from)?.nickname ?? ""),
     onNotice: (kind, nickname) => noticeListener?.(kind, nickname),
     // Logged out elsewhere or expired: the account read gets the 401 that signs this page out.
     onSessionEnded: () => { void session.refresh().catch(() => undefined); },

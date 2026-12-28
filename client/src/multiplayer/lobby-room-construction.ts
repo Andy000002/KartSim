@@ -151,10 +151,17 @@ export async function loadLobbyRoom<T extends ConstructedLobbyRoom>(
 
 const editableSelector = "input, textarea, [contenteditable], [contenteditable] *, .ks-emotion-panel button, .ks-emotion-panel button *, .ks-emotion-toggle, .ks-emotion-toggle *";
 
-/** Room-local Backquote and digit keys control the original emotion wheel. */
+const textSelector = "input, textarea, [contenteditable], [contenteditable] *";
+
+/**
+ * Room-local Backquote and digit keys control the original emotion wheel.
+ * Not in the release: 1-8 send an emotion without Ctrl (browsers keep Ctrl+1-8
+ * for their tabs) and with the wheel closed, unless a text field has the focus.
+ */
 export function handleLobbyEmotionKey(host: ConstructedLobbyRoom,
-  event: RoomKeyboardEvent): void {
-  if (!host.view?.element.contains(event.target) || !host.connected ||
+  event: RoomKeyboardEvent, documentBody?: unknown): void {
+  if (event.isComposing || !(host.view?.element.contains(event.target) ||
+      (documentBody !== undefined && event.target === documentBody && !host.view?.element.hidden)) || !host.connected ||
     host.busy || host.room.phase !== "open" || event.altKey || event.metaKey ||
     event.repeat) return;
   const editing = event.target?.matches?.(editableSelector) ?? false;
@@ -170,9 +177,9 @@ export function handleLobbyEmotionKey(host: ConstructedLobbyRoom,
     host.toggleEmotionWheel();
     return;
   }
-  if (!event.ctrlKey && (editing || !host.emotionWheelOpen)) return;
-  const digit = Number(event.code.slice(5));
-  if (!event.code.startsWith("Digit") || digit < 1 || digit > 9) return;
+  if (!event.ctrlKey && event.target?.matches?.(textSelector)) return;
+  const digit = Number(/^(?:Digit|Numpad)([1-9])$/.exec(event.code)?.[1]);
+  if (!digit || (digit === 9 && !host.emotionWheelOpen)) return;
   event.preventDefault();
   event.stopPropagation();
   if (digit === 9) {
@@ -186,6 +193,11 @@ export function handleLobbyEmotionKey(host: ConstructedLobbyRoom,
 /** Enter focuses room chat only while the room can accept commands. */
 export function handleLobbyRoomKey(host: ConstructedLobbyRoom,
   event: RoomKeyboardEvent, documentBody: unknown): void {
+  // With nothing focused the key never reaches the room's own listener.
+  if (event.key !== "Enter" && event.target === documentBody && !host.disposed) {
+    handleLobbyEmotionKey(host, event, documentBody);
+    return;
+  }
   if (event.key !== "Enter" || event.isComposing || host.disposed ||
     host.view?.element.hidden ||
     (!host.view?.element.contains(event.target) && event.target !== documentBody) ||

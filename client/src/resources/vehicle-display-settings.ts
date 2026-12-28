@@ -143,6 +143,8 @@ export function vehicleDisplayEnabled(id: string,
 /** Stable catalog IDs are independent of model paths, variants and translated names. */
 export function vehicleCatalogDisplayEnabled(vehicle: { itemId: number; systemKey?: string },
   settings: VehicleDisplaySettings = currentVehicleDisplaySettings()): boolean {
+  // rudolf8 ships a model without driving parameters: it cannot be raced.
+  if (vehicle.itemId === 323) return false;
   const id = vehicle.itemId === 0 ? `system:${vehicle.systemKey ?? ""}`
     : `catalog:3:${vehicle.itemId}`;
   return vehicleDisplayEnabled(id, settings);

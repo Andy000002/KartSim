@@ -127,3 +127,14 @@ func (l *Lobby) finishLatencyProbes(roomID, raceID string) {
 }
 
 func itoa(v int64) string { return strconv.FormatInt(v, 10) }
+
+// Describe names a connection's player and its room's phase (for the log line
+// of a lost race connection); both are empty before hello.
+func (l *Lobby) Describe(c *Client) (name, phase string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if r := l.rooms[c.roomID]; r != nil {
+		phase = r.phase
+	}
+	return c.name, phase
+}

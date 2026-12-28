@@ -252,6 +252,17 @@ export function itemKey(category: number, itemId: number): string {
   return `${category}:${itemId}`;
 }
 
+/**
+ * The catalog as the shop sells it. Not in the release: an item sold for good
+ * has no rental terms (30天...); the others keep theirs.
+ */
+export function permanentFirst(catalog: ShopCatalog): ShopCatalog {
+  return { ...catalog, items: catalog.items.map(item => {
+    const offers = item.offers.filter(offer => offer.days === 0);
+    return offers.length && offers.length < item.offers.length ? { ...item, offers } : item;
+  }) };
+}
+
 function cheapestOffers(offers: readonly ShopOffer[]): Partial<Record<Currency, ShopOffer>> {
   const result: Partial<Record<Currency, ShopOffer>> = {};
   for (const offer of offers) {
@@ -683,17 +694,20 @@ export function orderedOffers(item: Pick<ShopItem, "offers">): ShopOffer[] {
 }
 
 /**
- * The offer the buy dialog starts on: the cheapest one that can be bought,
+ * The offer the buy dialog starts on: the cheapest one that can be bought
+ * (with `longest`, not in the release: of the longest term on sale),
  * preferring the card's currency; otherwise the card's offer, so the dialog
  * explains why it cannot be bought.
  */
 export function defaultOffer(entry: ShopEntry, context: OfferContext,
-  currency: ShopCurrencyFilter = "all"): ShopOffer {
+  currency: ShopCurrencyFilter = "all", longest = false): ShopOffer {
   const preferred = currency === "all" ? entry.primaryCurrency : currency;
   const buyable = entry.item.offers.filter(offer =>
     !offerAvailability(entry.item, offer, context).blocked);
-  const cheapest = (offers: readonly ShopOffer[]) => offers.reduce<ShopOffer | undefined>(
-    (best, offer) => !best || offer.price < best.price ? offer : best, undefined);
-  return cheapest(buyable.filter(offer => offer.currency === preferred)) ??
-    cheapest(buyable) ?? displayOffer(entry, preferred) ?? entry.item.offers[0]!;
+  const term = (offer: ShopOffer) => !longest ? 0 : offer.days === 0 ? Infinity : offer.days;
+  const best = (offers: readonly ShopOffer[]) => offers.reduce<ShopOffer | undefined>(
+    (kept, offer) => !kept || term(offer) > term(kept) ||
+      (term(offer) === term(kept) && offer.price < kept.price) ? offer : kept, undefined);
+  return best(buyable.filter(offer => offer.currency === preferred)) ??
+    best(buyable) ?? displayOffer(entry, preferred) ?? entry.item.offers[0]!;
 }

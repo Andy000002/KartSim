@@ -24,7 +24,7 @@ test("garage strip filters by engine generation and keeps the type filters", () 
   const deps = { blockedKart: () => false, canCustomize: () => true, progressionLayout: () => "x" } as any;
   const ids = (filter: number) => { host.filter = filter; return filteredGarageKarts(host, deps).map(k => k.itemId); };
   assert.equal(ids(0).length, 9);
-  assert.deepEqual(ids(1), [2, 4, 6, 8]);
+  assert.deepEqual(ids(1), [8, 6, 4, 2]);
   for (const { grade } of garageEngineTabs) assert.deepEqual(ids(GARAGE_ENGINE_FILTER + grade), [grade]);
 });
 

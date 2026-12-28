@@ -175,17 +175,17 @@ const decorationTabs = [
   { key: "plate", value: "plate", kind: "plate" },
 ];
 
-/** Engine generations in the item table (engineGrade), oldest first. */
+/** Engine generations in the item table (engineGrade), newest first (oldest first in the release). */
 export const garageEngineTabs = [
-  { key: "engine1", value: "engine1", grade: 1, label: "PRO" },
-  { key: "engine2", value: "engine2", grade: 2, label: "SR" },
-  { key: "engine3", value: "engine3", grade: 3, label: "Z7" },
-  { key: "engine4", value: "engine4", grade: 4, label: "HT" },
-  { key: "engine5", value: "engine5", grade: 5, label: "HT+" },
-  { key: "engine6", value: "engine6", grade: 6, label: "9" },
-  { key: "engine7", value: "engine7", grade: 7, label: "X" },
-  { key: "engine8", value: "engine8", grade: 8, label: "V1" },
   { key: "engine9", value: "engine9", grade: 9, label: "迅" },
+  { key: "engine8", value: "engine8", grade: 8, label: "V1" },
+  { key: "engine7", value: "engine7", grade: 7, label: "X" },
+  { key: "engine6", value: "engine6", grade: 6, label: "9" },
+  { key: "engine5", value: "engine5", grade: 5, label: "HT+" },
+  { key: "engine4", value: "engine4", grade: 4, label: "HT" },
+  { key: "engine3", value: "engine3", grade: 3, label: "Z7" },
+  { key: "engine2", value: "engine2", grade: 2, label: "SR" },
+  { key: "engine1", value: "engine1", grade: 1, label: "PRO" },
 ] as const;
 
 export function garageSubTabs(host: GarageSelectionHost): Array<{

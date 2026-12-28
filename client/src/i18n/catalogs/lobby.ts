@@ -1171,6 +1171,58 @@ export const lobbyTranslations: Record<string, readonly [string, string]> = {
     "Blue team",
     "블루팀"
   ],
+  "请先进入多人游戏房间，|再邀请好友。": [
+    "Enter a multiplayer room first,|then invite friends.",
+    "먼저 멀티플레이 방에 입장한 후|친구를 초대하세요."
+  ],
+  "好友不在线，无法邀请。": [
+    "Your friend is offline.",
+    "친구가 오프라인 상태입니다."
+  ],
+  "已邀请 {value}。": [
+    "Invited {value}.",
+    "{value} 님을 초대했습니다."
+  ],
+  "邀请你加入房间": [
+    "invited you to a room",
+    "방으로 초대했습니다"
+  ],
+  "房间邀请": [
+    "Room invitation",
+    "방 초대"
+  ],
+  "{value} 邀请你加入房间，|要现在加入吗？": [
+    "{value} invited you to a room.|Join now?",
+    "{value} 님이 방으로 초대했습니다.|지금 입장하시겠습니까?"
+  ],
+  "{value} 邀请你加入房间。|接受后请进入多人游戏，将自动加入。": [
+    "{value} invited you to a room.|Accept, then open Multiplayer to join automatically.",
+    "{value} 님이 방으로 초대했습니다.|수락 후 멀티플레이에 들어가면 자동으로 입장합니다."
+  ],
+  "接受": [
+    "Accept",
+    "수락"
+  ],
+  "拒绝": [
+    "Decline",
+    "거절"
+  ],
+  "确定要中断本局比赛吗？|所有玩家会一起返回房间，本局不计成绩。": [
+    "Stop this race?|Everyone returns to the room and nothing is recorded.",
+    "이번 경기를 중단하시겠습니까?|모두 방으로 돌아가며 기록되지 않습니다."
+  ],
+  "中断比赛": [
+    "Stop race",
+    "경기 중단"
+  ],
+  "继续比赛": [
+    "Keep racing",
+    "계속하기"
+  ],
+  "中断比赛失败：{value}": [
+    "Could not stop the race: {value}",
+    "경기를 중단하지 못했습니다: {value}"
+  ],
   "确定要离开队友退出房间吗": [
     "Leave your teammates and exit the room?",
     "팀원을 두고 방을 나가시겠습니까?"

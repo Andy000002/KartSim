@@ -56,6 +56,13 @@ export interface CharacterAssetOps {
   createScene(...args: unknown[]): Promise<unknown>;
 }
 
+/** Outfit riders whose archives have no face images, and whose face they wear. */
+const outfitFaceOwners: Record<string, string> = {
+  innerwearwonwon_red: "wonwon", innerwearsonogong_red: "sonogong",
+  militarykephi: "kephi", tigerdao: "dao", taki_wedding: "taki", erini_wedding: "erini",
+};
+const faceOwnerFile = /^character_\/([^/]+)\/(f\d\d(?:_[01])?\.png)$/i;
+
 /** Loads a rider model, animation set and face textures from its exact archive. */
 export async function loadCharacterAsset(
   owner: CharacterAssetOwner,
@@ -85,6 +92,16 @@ export async function loadCharacterAsset(
       : normalized.slice(normalized.lastIndexOf("/") + 1);
   };
   const byName = new Map(files.map(file => [localName(file).toLowerCase(), file]));
+  // These riders are outfits whose archives leave out the face images: they
+  // wear the face of the rider they dress up.
+  const faceOwner = outfitFaceOwners[String(item.internalId).toLowerCase()];
+  if (faceOwner) {
+    for (const file of library.files) {
+      const match = faceOwnerFile.exec((file.canonicalPath ?? file.virtualPath).replaceAll("\\", "/"));
+      if (match?.[1]!.toLowerCase() === faceOwner && !byName.has(match[2]!.toLowerCase()))
+        byName.set(match[2]!.toLowerCase(), file);
+    }
+  }
   const identityRecord = await ops.resolveIdentity(library, item.internalId, item.uniform, path);
   const costume = ops.chooseCostume([...byName.keys()], identityRecord);
   const get = (name: string): CharacterFile | undefined => byName.get(name.toLowerCase());
@@ -106,11 +123,15 @@ export async function loadCharacterAsset(
       throw new Error("TimeAttack 人物动画缺少本地或 character_common.rho/" + `${name}.1s。`);
     return ops.decodeMotion(await file.bytes());
   };
+  // Karts with their own rider animation (surfboards, goal posts...) have no
+  // podium motions. The release refuses them in multiplayer; here the rider
+  // keeps its driving pose on the podium, so the kart can be raced.
+  const withAward = award && animationType === 0;
   if (animationType !== 0 && animationType !== 1)
     throw new Error(`ItemKart characterAniType ${animationType} 不在 P3528 已闭合集合。`);
   const names = linkMode ? ops.linkedMotionNames
     : animationType === 1 ? ops.specialMotionNames : ops.standardMotionNames;
-  const requested = [...new Set([...names, ...(award ? ["f40", "f41", "f42"] : [])])]
+  const requested = [...new Set([...names, ...(withAward ? ["f40", "f41", "f42"] : [])])]
     .filter(name => name !== "f54" || includeF54);
   const loaded = await Promise.all(requested.map(async name =>
     [name, await loadMotion(name)] as const));
@@ -121,14 +142,12 @@ export async function loadCharacterAsset(
     : animationType === 1
       ? ops.specialController(motions, motionSource)
       : ops.standardController(motions, motionSource);
-  if (award && animationType !== 0)
-    throw new Error("颁奖动作暂未开放特殊角色动画车型。");
   const requiredMotion = (name: string): unknown => {
     const value = motions.get(name);
     if (!value) throw new Error(`人物动作集合缺少 ${name}。`);
     return value;
   };
-  const awardController = award
+  const awardController = withAward
     ? ops.awardController(controller, requiredMotion("f00"), {
         3: requiredMotion("f40"), 4: requiredMotion("f41"),
         5: requiredMotion("f42"), 12: requiredMotion("f49"),

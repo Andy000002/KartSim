@@ -1,3 +1,4 @@
+import { setInviteLobby, type InviteLobby } from "./room-invite";
 import { tr } from "../i18n/locale";
 import { formatMultiplayerError } from "./errors";
 import { LOBBY_NODE_ID, type GameServer, type GameServerEntry } from "./game-servers";
@@ -263,6 +264,7 @@ export async function openMultiplayerLobby(host: LobbyOpenHost,
     }
     host.render();
     host.options.status(cityEntry ? tr("正在进入卡丁城…") : tr("请选择比赛频道。"));
+    setInviteLobby(host as unknown as InviteLobby);
     // The home page's 卡丁城 entry opens the lobby only to connect: go straight into the city.
     if (cityEntry) void enterCityOnNode(host as unknown as Parameters<typeof enterCityOnNode>[0]);
     host.refresh = setInterval(() => {

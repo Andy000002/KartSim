@@ -1,3 +1,4 @@
+import { multiplayerTrackSupported } from "../resources/multiplayer-unsupported-tracks";
 import { visibleTrackId } from "../resources/track-duplicates";
 import { tr } from "../i18n/locale";
 import { deathmatchTrackCatalog, itemRandomTrackGroups, itemTrackCatalog, type TrackLibrary } from "../resources/track-catalog";
@@ -146,7 +147,8 @@ export async function chooseLobbyTrack(host: LobbyTrackHost,
       ? (await (deps.deathmatchTracks ?? (library => deathmatchTrackCatalog(library as unknown as TrackLibrary)
         .then(tracks => tracks.map(track => ({ ...track })))))(host.options.library)).filter(track => isDeathmatchTrack(track.id))
       : itemChoices?.tracks ??
-        (await host.options.library.timeAttackTrackCatalog()).filter(track => !isDraftTrackId(track.id));
+        (await host.options.library.timeAttackTrackCatalog()).filter(track =>
+          !isDraftTrackId(track.id) && multiplayerTrackSupported(track.id));
     const tracks = deps.gameplay(room) === "giant"
       ? catalog.filter(track => deps.isGiantTrack(track.id))
       : deps.gameplay(room) === "brawl" ? catalog.filter(track => isBrawlTrack(track.id)) : catalog;

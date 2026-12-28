@@ -46,7 +46,7 @@ import {
   ALL_SUB_TAB, catalogTabId, clampSearch, CURRENCY_LABELS, defaultShopQuery, displayOffer,
   engineLabel, formatAmount, formatExpRequirement, formatOfferTerm, inventoryIndex, kindLabel,
   lineWindowOf, normalizeSearch, orderedOffers, ownedForGood, ownershipLabel, ownershipOf,
-  queryShop, RECOMMEND_TAB, ITEM_KART_TAB, SPEED_KART_TAB, SEARCH_MAX_CHARS, ShopIndex, type OfferContext, type ShopEntry,
+  queryShop, RECOMMEND_TAB, ITEM_KART_TAB, SPEED_KART_TAB, SEARCH_MAX_CHARS, permanentFirst, ShopIndex, type OfferContext, type ShopEntry,
   type ShopOwnership, type ShopQuery, type ShopTabEntry,
 } from "./shop-model";
 import {
@@ -343,7 +343,7 @@ const indexes = new WeakMap<ShopCatalog, ShopIndex>();
 
 function shopIndex(catalog: ShopCatalog): ShopIndex {
   let index = indexes.get(catalog);
-  if (!index) indexes.set(catalog, index = new ShopIndex(catalog));
+  if (!index) indexes.set(catalog, index = new ShopIndex(permanentFirst(catalog)));
   return index;
 }
 
@@ -1622,7 +1622,7 @@ class ShopView {
     const purchaser = new ShopPurchaser(this.options.session);
     const controller = new BuyDialogController({
       entry,
-      currency: displayOffer(entry)?.currency ?? "all",
+      currency: displayOffer(entry)?.currency ?? "all", longestTerm: true,
       now: () => this.now(),
       context: () => this.offerContext(entry.item),
       purchase: offer => purchaser.purchase(offer),

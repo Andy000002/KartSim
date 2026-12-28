@@ -1,3 +1,4 @@
+import { reportRaceError } from "./race-error-report";
 import { isNewerSequence, MOTION_MASK_OFFSET } from "./motion";
 import { GameMotionEncoder, resolveGameMotion, type DecodedGameMotion, type GameMotionSample,
   type WireGameMotion } from "./payload";
@@ -40,7 +41,11 @@ export function acceptServerMotion(host: ClientMotionHost, input: unknown): void
   // session installs an interceptor that consumes them.
   if (host.binaryInterceptor?.(bytes)) return;
   const motion = host.decoder.decode(bytes);
-  if (!motion) { host.dispose(); return; }
+  if (!motion) {
+    reportRaceError("connection", `invalid motion packet of ${bytes.length} bytes`);
+    host.dispose();
+    return;
+  }
   const message = host.motionScope && resolveGameMotion(motion, host.motionScope);
   if (message) acceptGameMotion(host, message, true);
 }

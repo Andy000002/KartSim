@@ -1,5 +1,7 @@
+import { reportRaceError } from "./race-error-report";
 import { tr } from "../i18n/locale";
 import { formatMultiplayerError } from "./errors";
+import { bindHostAbort } from "./host-abort";
 import type { CoordinatedRace, CoordinatedRoom, PreparedRace,
   RaceStartOptions } from "./race-start-coordinator";
 
@@ -98,6 +100,7 @@ export function initializeLobbyRace(host: LobbyRaceHost,
       const presentation = { roomId: room.roomId, raceId: race.raceId,
         complete: false, signal };
       host.startPresentation = presentation;
+      bindHostAbort(host, room.roomId, race.raceId, signal);
       host.syncLoadingView();
       const petPreload = race.rp
         ? deps.preloadRpPet(options.library, race, host.playerId, signal).then(
@@ -260,6 +263,7 @@ export function initializeLobbyRace(host: LobbyRaceHost,
     captureClock: () => host.client.captureClock(),
     onError: error => {
       console.error("Multiplayer race loading failed", error);
+      reportRaceError("loading", error);
       host.syncLoadingView();
       options.status(tr("比赛加载失败：{value}", { value: String(formatMultiplayerError(error)) }), true);
     },

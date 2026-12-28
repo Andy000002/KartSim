@@ -141,7 +141,9 @@ export function applyToonMaterialProperties(material: ShaderMaterial,
     throw new Error(`Toon mode/key ${words[0]}/${words[5]} 尚未映射。`);
   if (properties.wire.value.enabled !== 0)
     throw new Error("WireProperty enabled 尚未映射。 ");
-  if (properties.material.value.mode !== 0)
+  // Mode 2 (the 马赫之翼 and 锁孔之翼 wings) draws as mode 0: the toon shader
+  // shades from its ramp and their diffuse is plain white.
+  if (properties.material.value.mode !== 0 && properties.material.value.mode !== 2)
     throw new Error(`MtlProperty mode ${properties.material.value.mode} 尚未映射。`);
   material.uniforms.normalUvOffset!.value.set(
     floatFromWord(words[3]!), floatFromWord(words[4]!));

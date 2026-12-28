@@ -459,6 +459,8 @@ func (l *Lobby) dispatch(c *Client, typ string, in Request, check *ownershipChec
 		return l.finish(c, in)
 	case "return-room":
 		return l.returnRoom(c, in)
+	case "abort-race":
+		return l.abortRace(c, in)
 	case "giant-state":
 		return l.giantState(c, in)
 	case "brave-collision":
@@ -1556,7 +1558,8 @@ func (l *Lobby) launchRace(r *room, c *Client, check *ownershipCheck) {
 		l.broadcastRoom(r, c)
 		return
 	}
-	loadingWindow := int64(30_000)
+	// Upstream gives ordinary races 30 s; a first download can take longer.
+	loadingWindow := int64(90_000)
 	trackID := l.chooseTrack(r)
 	if trackID == "" {
 		// Settings can change during handoff; never silently fall back to a
@@ -2113,6 +2116,37 @@ func (l *Lobby) returnRoom(c *Client, in Request) (obj, error) {
 		r.race.returnedIDs = append(r.race.returnedIDs, c.playerID)
 	}
 	closeRaceWhenReturned(r)
+	r.revision++
+	l.broadcastRoom(r, c)
+	return roomReply(r), nil
+}
+
+// abortRace (not in Java) lets the host call off a race that is loading,
+// counting down or running: everyone goes back to the room, nothing is
+// recorded or rewarded. Unlike raceRoom it also serves a host who is out of
+// the race itself.
+func (l *Lobby) abortRace(c *Client, in Request) (obj, error) {
+	r, err := l.memberRoom(c, in)
+	if err != nil {
+		return nil, err
+	}
+	raceID, err := in.text("raceId", 1, 64)
+	if err != nil {
+		return nil, err
+	}
+	if r.race == nil || r.race.id != raceID {
+		return nil, fail(http.StatusBadRequest, "RACE_NOT_FOUND")
+	}
+	if err := requireHost(r, c); err != nil {
+		return nil, err
+	}
+	if r.phase == "finished" {
+		return nil, fail(http.StatusBadRequest, "RACE_NOT_FOUND")
+	}
+	cancelBraveRace(r, "HOST_CANCELLED")
+	for _, m := range r.members {
+		m.ready = false
+	}
 	r.revision++
 	l.broadcastRoom(r, c)
 	return roomReply(r), nil

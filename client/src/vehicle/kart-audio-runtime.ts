@@ -477,8 +477,8 @@ export class KartAudioRuntime {
   setExceedActive(active: boolean): void {
     if (active === !!this.exceedSource) return;
     if (!active) { this.stopExceedSource(); return; }
-    if (!this.exceed)
-      throw new Error("当前车辆的原版引擎音效资源缺少 exceed.ogg。");
+    // Some engines ship no exceed.ogg: silence, not the end of the race.
+    if (!this.exceed) return;
     const source = this.context.createBufferSource();
     source.buffer = this.exceed;
     this.ops.route(this.context, source);

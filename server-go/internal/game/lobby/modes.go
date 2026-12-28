@@ -1,8 +1,10 @@
 package lobby
 
 import (
+	_ "embed"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"math/rand/v2"
 	"net/http"
 	"slices"
@@ -10,6 +12,22 @@ import (
 
 	"kartsim/internal/game/brawl"
 )
+
+//go:embed speed-track-pools.json
+var speedTrackPoolsJSON []byte
+
+func parseSpeedTrackPools(data []byte) map[int][]string {
+	var pools map[int][]string
+	if err := json.Unmarshal(data, &pools); err != nil {
+		panic("speed-track-pools.json: " + err.Error())
+	}
+	for _, code := range randomTrackCodes {
+		if len(pools[code]) == 0 {
+			panic("speed-track-pools.json: random code without tracks")
+		}
+	}
+	return pools
+}
 
 // Track and race data each client gameplay mode needs (GameModes.java).
 
@@ -33,7 +51,9 @@ var (
 		"pirate_I03", "moonhill_I01", "moonhill_I03", "gold_I01", "gold_I03",
 		"china_I01", "china_I04"}
 	lteTracks     = []string{"jurassic_R02", "beach_R05", "moonhill_R06"}
-	defaultTracks = []string{"village_R01", "desert_I01", "forest_I01", "ice_I03"}
+	// speedTrackPools are the release's tracks of each random-track code in a
+	// speed room (client/tools/export-speed-track-pools.mjs).
+	speedTrackPools = parseSpeedTrackPools(speedTrackPoolsJSON)
 
 	gameplays = []string{"ordinary", "grip", "shadow", "roadblock", "lte", "giant", "rp", "item", "brawl", "brave", "deathmatch"}
 
@@ -159,7 +179,11 @@ func randomTrackPool(r *room) []string {
 	case "brawl":
 		pool = brawl.TrackIDs()
 	default:
-		pool = defaultTracks
+		code := 40 // 竞速随机
+		if r.randomTrackCode != nil {
+			code = *r.randomTrackCode
+		}
+		pool = speedTrackPools[code]
 	}
 	return pool
 }

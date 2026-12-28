@@ -286,7 +286,7 @@ func TestRoomGoesHomeWhenNobodyLoads(t *testing.T) {
 	g.home.command(players[0], map[string]any{"type": "start", "roomId": room["roomId"], "revision": room["revision"]})
 	aliceHost := g.raceHost(players[0])
 	g.enterNode("Player0", aliceHost["ticket"].(string))
-	g.node.clock.Advance(31 * time.Second)
+	g.node.clock.Advance(91 * time.Second)
 	returns := g.fakes.returned()
 	if len(returns) != 1 || returns[0].Room == nil || returns[0].Room.RaceError != "LOAD_TIMEOUT" {
 		t.Fatalf("returns %+v", returns)

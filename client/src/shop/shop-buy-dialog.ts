@@ -60,6 +60,8 @@ export interface BuyDialogDependencies {
   onFailure?(error: unknown, offer: ShopOffer): void;
   /** The card's currency, preferred for the initial offer. */
   currency?: ShopCurrencyFilter;
+  /** Start on the longest term on sale instead of the cheapest offer. */
+  longestTerm?: boolean;
   /** Clock for rental expiry (the data service's when known); Date.now by default. */
   now?(): number;
 }
@@ -103,7 +105,8 @@ export class BuyDialogController {
   constructor(private readonly dependencies: BuyDialogDependencies) {
     const context = dependencies.context();
     const offers = this.availability(context);
-    const initial = defaultOffer(dependencies.entry, context, dependencies.currency ?? "all");
+    const initial = defaultOffer(dependencies.entry, context, dependencies.currency ?? "all",
+      dependencies.longestTerm);
     this.current = {
       phase: "choose", offers, ownership: context.ownership,
       selected: offers.find(entry => entry.offer.offerId === initial.offerId) ?? offers[0]!,

@@ -1,3 +1,4 @@
+import { MAX_MISSED_PINGS } from "./client-connect";
 import { receiveGameControlEvent } from "./client-control-receiver";
 import type { ClientConnectDependencies, ClientConnectionHost,
   ServerControlEvent } from "./client-connect";
@@ -115,8 +116,11 @@ export async function connectWebSocketGameClient(host: ClientConnectionHost,
       if (host.peer !== session) throw new Error("Connection cancelled");
     };
     for (let index = 0; index < 3; index++) await ping();
+    let missed = 0;
     host.heartbeat = setInterval(() => {
-      void ping().catch(() => { if (host.peer === session) host.dispose(); });
+      void ping().then(() => { missed = 0; }, () => {
+        if (host.peer === session && ++missed >= MAX_MISSED_PINGS) host.dispose();
+      });
     }, 10_000);
     rememberConnectedClient(host);
     return welcome;

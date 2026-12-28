@@ -32,6 +32,8 @@ export interface MessengerConnectionOptions {
   viewing(room: ChatRoom): boolean;
   /** A friend request arrived or one of mine was answered. */
   onNotice?(kind: string, nickname: string): void;
+  /** A chat line pushed live (not history) by a friend. */
+  onMessage?(message: ChatMessage): void;
   /** The service ended this login (close 4001 / LOGIN_REQUIRED). */
   onSessionEnded?(): void;
   setTimeout?: typeof setTimeout;
@@ -358,6 +360,7 @@ export class MessengerConnection {
     const { store } = this.options;
     const room = store.receive(message, room => this.options.viewing(room));
     if (!room) this.scheduleSync();
+    if (message.from !== store.state?.me.accountId) this.options.onMessage?.(message);
   }
 
   /** Re-read the state soon (pushes come in bursts). */

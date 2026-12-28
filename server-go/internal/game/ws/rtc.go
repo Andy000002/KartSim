@@ -55,8 +55,11 @@ const (
 	gatherTimeout = 5 * time.Second
 	// openTimeout closes a peer whose control channel never opened.
 	openTimeout = 20 * time.Second
-	// disconnectedGrace lets ICE recover a briefly lost path.
-	disconnectedGrace = 10 * time.Second
+	// disconnectedGrace lets ICE recover a briefly lost path. It outlasts the
+	// browser's own wait (DISCONNECT_GRACE_MS, 60 s; upstream 3 s and 10 s).
+	disconnectedGrace = 70 * time.Second
+	// iceFailedAfter is how long after "disconnected" ICE gives up for good.
+	iceFailedAfter = 75 * time.Second
 	// rtcInbox is how many received messages may wait for the reader.
 	rtcInbox = 512
 	// motionBuffered drops motion frames while this much is still unsent:
@@ -74,7 +77,7 @@ func (s *Server) EnableWebRTC(opts RTCOptions) error {
 	engine.SetIncludeLoopbackCandidate(opts.IncludeLoopback)
 	// Browsers hide their host addresses behind mDNS names.
 	engine.SetICEMulticastDNSMode(ice.MulticastDNSModeQueryOnly)
-	engine.SetICETimeouts(5*time.Second, 15*time.Second, 2*time.Second)
+	engine.SetICETimeouts(5*time.Second, iceFailedAfter, 2*time.Second)
 	if len(opts.PublicIPs) > 0 {
 		for _, ip := range opts.PublicIPs {
 			if net.ParseIP(ip) == nil {
@@ -225,34 +228,48 @@ func (s *Server) runRTC(c *conn, peer *rtcPeer) {
 	defer idle.Stop()
 	opened := time.Now()
 	last := time.Now()
+	reason := ""
 loop:
 	for {
 		select {
 		case <-c.done:
+			reason = "closed by the node"
 			break loop
 		case <-peer.ended:
 			break loop
 		case message := <-peer.inbox:
 			last = time.Now()
 			if len(message.data) > int(s.opts.ReadLimit) {
+				reason = "message too big"
 				c.closeWith(websocket.CloseMessageTooBig, "message too big")
 				break loop
 			}
 			if !s.receive(c, message.kind, message.data) {
+				reason = "message refused"
 				break loop
 			}
 		case now := <-idle.C:
 			switch {
 			case peer.overflowed():
+				reason = "flooding"
 				s.closeFlooder(c)
 				break loop
 			case !peer.isOpen() && now.Sub(opened) > openTimeout:
+				reason = "channels never opened"
 				break loop
 			case peer.isOpen() && now.Sub(last) > s.opts.ReadTimeout:
+				reason = "nothing received"
 				break loop
 			}
 		}
 	}
+	if reason == "" {
+		reason = peer.endReason()
+	}
+	name, phase := s.lobby.Describe(c.client)
+	s.log.Info("race connection ended", "player", name, "phase", phase, "reason", reason,
+		"silentMs", time.Since(last).Milliseconds(), "openMs", time.Since(opened).Milliseconds(),
+		"pathLosses", peer.lossCount())
 	c.terminate()
 	s.disconnect(c)
 	s.mu.Lock()
@@ -280,8 +297,9 @@ type rtcPeer struct {
 	open     bool
 	flooded  bool
 	stopped  bool
-	lostAt   time.Time
 	lostWait *time.Timer
+	losses   int    // times ICE lost the path
+	reason   string // why the peer ended
 }
 
 func newRTCPeer(api *webrtc.API, opts Options) (*rtcPeer, error) {
@@ -310,10 +328,10 @@ func newRTCPeer(api *webrtc.API, opts Options) (*rtcPeer, error) {
 		p.open = true
 		p.mu.Unlock()
 	})
-	control.OnClose(p.end)
+	control.OnClose(func() { p.end("control channel closed by the browser") })
 	control.OnMessage(func(message webrtc.DataChannelMessage) {
 		if !message.IsString {
-			p.end() // the control channel carries JSON text only
+			p.end("binary control message") // the control channel carries JSON text only
 			return
 		}
 		p.deliver(rtcMessage{kind: websocket.TextMessage, data: message.Data}, true)
@@ -327,13 +345,14 @@ func newRTCPeer(api *webrtc.API, opts Options) (*rtcPeer, error) {
 	pc.OnConnectionStateChange(func(state webrtc.PeerConnectionState) {
 		switch state {
 		case webrtc.PeerConnectionStateFailed, webrtc.PeerConnectionStateClosed:
-			p.end()
+			p.end("peer " + state.String())
 		case webrtc.PeerConnectionStateDisconnected:
 			p.mu.Lock()
 			if p.lostWait == nil && !p.stopped {
+				p.losses++
 				p.lostWait = time.AfterFunc(disconnectedGrace, func() {
 					if p.pc.ConnectionState() == webrtc.PeerConnectionStateDisconnected {
-						p.end()
+						p.end("network path lost")
 					}
 				})
 			}
@@ -393,13 +412,26 @@ func (p *rtcPeer) deliver(message rtcMessage, command bool) {
 	}
 }
 
-func (p *rtcPeer) end() {
+func (p *rtcPeer) endReason() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.reason
+}
+
+func (p *rtcPeer) lossCount() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.losses
+}
+
+func (p *rtcPeer) end(reason string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.stopped {
 		return
 	}
 	p.stopped = true
+	p.reason = reason
 	if p.lostWait != nil {
 		p.lostWait.Stop()
 	}
@@ -453,7 +485,7 @@ func (p *rtcPeer) sendClose(int, string) {
 }
 
 func (p *rtcPeer) close() error {
-	p.end()
+	p.end("closed by the node")
 	// Closing waits for the SCTP shutdown; the caller may hold no lock.
 	go func() { _ = p.pc.Close() }()
 	return nil

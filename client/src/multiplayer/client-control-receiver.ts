@@ -1,3 +1,4 @@
+import { reportRaceError } from "./race-error-report";
 import type { ClientConnectionHost, ServerControlEvent } from "./client-connect";
 import { serverError } from "./errors";
 import type { PeerMesh } from "./peer-mesh";
@@ -7,7 +8,11 @@ export function receiveGameControlEvent(host: ClientConnectionHost, raw: unknown
   validate: (value: unknown) => ServerControlEvent | undefined,
   now: () => number): void {
   const message = validate(raw);
-  if (!message) { host.dispose(); return; }
+  if (!message) {
+    reportRaceError("connection", `invalid control event ${JSON.stringify(raw)?.slice(0, 400)}`);
+    host.dispose();
+    return;
+  }
 
   const scope = host.motionScope;
   if (message.type === "latency-probe" && scope && scope.roomId === message.roomId &&
@@ -29,6 +34,7 @@ export function receiveGameControlEvent(host: ClientConnectionHost, raw: unknown
       if (message.type !== "clock" || message.clientTick !== pending.clockTick ||
           !host.clock.record(pending.clockTick, message.serverTick!, receivedAt)) {
         pending.reject(new Error("Invalid clock reply"));
+        reportRaceError("connection", "invalid clock reply");
         host.dispose();
         return;
       }

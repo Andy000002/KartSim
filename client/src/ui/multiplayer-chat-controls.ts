@@ -85,7 +85,7 @@ export function syncRoomEmotionControl(host: MultiplayerWindowDrawHost, node: Wi
         button.addEventListener("click",() => { const current=host.options.state(child);if (!current.disabled) current.action?.(); });
         grid.append(button);
       });control.append(grid);
-      const footer=document.createElement("footer");footer.textContent="Ctrl + 1–8  ·  Esc";control.append(footer);
+      const footer=document.createElement("footer");footer.textContent="1–8  ·  Esc";control.append(footer);
       control.setAttribute("role","group");control.setAttribute("aria-label",tr("表情"));
     }
   }
