@@ -205,6 +205,9 @@ export function initializeLobbyRace(host: LobbyRaceHost,
           if (signal.aborted || host.disposed || host.state.room?.roomId !== room.roomId ||
               host.state.room.phase !== "open" || stage.presentingResults?.()) return;
           void connection.returnToRoom?.().catch(error => {
+            // The room went home without waiting for this player (joined mid-race,
+            // server dropin.go): there is no race left to report the return to.
+            if (error instanceof Error && error.message === "Race connection scope expired") return;
             if (!host.disposed) options.status(tr("返房同步失败：{value}", { value: String(formatMultiplayerError(error)) }), true);
           });
           returnedToRoom = true;
