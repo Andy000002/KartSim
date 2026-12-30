@@ -107,8 +107,7 @@ export function updateRaceRemoteViews(host: RaceFrameHost, nowMs: number,
   const state = host.local.lifecycle.state;
   host.remotes.update(nowMs, {
     bypass: host.remotePhysicsBypass,
-    locked: state < states.racingState || state === states.resultState ||
-      host.local.lifecycle.raceoverShown === true,
+    locked: state < states.racingState || state === states.resultState,
   });
 }
 
@@ -271,7 +270,8 @@ export function updateActiveRaceFrame(host: RaceFrameHost, nowMs: number,
       animation,
     };
     if (!host.remoteFrameUpdated) host.updateRemotes(nowMs);
-    if (!host.disposed && host.room?.phase !== "finished" &&
+    // Not in the release: also after the race, until the results show.
+    if (!host.disposed &&
       host.room?.race?.loadedIds.includes(host.connection.playerId) &&
       host.local.lifecycle.state !== dependencies.resultState) {
       host.sender?.update(

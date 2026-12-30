@@ -5857,23 +5857,15 @@ async function g40(n, e) {
   return d40(await t[0].bytes(), e);
 }
 
-function m40(n, e) {
-  if (!n.linkCharacterId) return;
-  if (
-    { 837: 116, 838: 117, 843: 124, 845: 128 }[n.itemId ?? 0] !==
-      n.linkCharacterId ||
-    n.engineGrade !== 5 ||
-    n.alwaysLinkCharacter !== !1 ||
-    n.hideChar !== !1 ||
-    n.characterAniType !== 0
-  )
-    throw new Error("该联动角色车型尚未完成多人比赛与领奖验证。");
-  if (
-    [8, 9, 11, 12, 16, 17, 21, 26, 52].some((i) => e.equipment.itemIds[i] !== 0)
-  )
-    throw new Error(
-      "Transformer 多人基础装配需先卸下眼镜、气球、头饰、耳机、左右手饰、宠物、炫光和飞宠。",
-    );
+// Karts with their own rider (Transformers, 纳克鲁斯, 月饼…): the release only let
+// four of them into a multiplayer race and stopped the race for the whole room
+// otherwise. All of them race alone already, so they race here too, without
+// the rider's accessories: their rider has no place for them.
+function linkedRiderProfile(n, e) {
+  if (!n.linkCharacterId) return e;
+  const itemIds = { ...e.equipment.itemIds };
+  for (const i of [8, 9, 11, 12, 16, 17, 21]) itemIds[i] = 0;
+  return { ...e, equipment: { ...e.equipment, itemIds } };
 }
 
 function w40(n, e) {
@@ -6198,8 +6190,7 @@ async function A40(n, e, t, i, r, s) {
       e.speed === 4 && (E0 = { ...E0, driftMaxGauge: Lo });
       E0 = itemRaceVehicleSpec(E0, vI(SX(e)), R2, r0.itemIds[52]); // item-mode(p3p)
       const f2 = G20(l0, j.engineGrade, z && !X && !t.rp ? a : void 0),
-        O2 = c ? jM(f2, z, F0) : f2;
-      m40(j, O2);
+        O2 = linkedRiderProfile(j, c ? jM(f2, z, F0) : f2);
       const B = new ul(rd(n, O2)),
         R = await B.loadVehicleAsset(
           j.path,

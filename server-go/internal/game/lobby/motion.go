@@ -46,7 +46,9 @@ func (l *Lobby) RelayMotion(c *Client, frame []byte) {
 	}
 	r := l.rooms[c.roomID]
 	if r == nil || r.race == nil ||
-		(r.phase != "loading" && r.phase != "countdown" && r.phase != "racing") ||
+		(r.phase != "loading" && r.phase != "countdown" && r.phase != "racing" &&
+			// Racers drive on after the race until the results show.
+			(r.phase != "finished" || r.race.deathmatch != nil)) ||
 		frame[motionRaceTagOffset] != motionRaceTag(r.race.id) ||
 		!slices.Contains(r.race.loadedIDs, c.playerID) || r.race.isOut(c.playerID) {
 		return

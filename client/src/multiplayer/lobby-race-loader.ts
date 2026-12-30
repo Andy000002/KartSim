@@ -12,6 +12,7 @@ interface PresentationBanner {
 
 interface RaceConnection {
   readonly hasMotionRecipients: boolean;
+  readonly observesMotionOnServer?: boolean;
   readonly motionRoundTripMs?: number;
   sendRaceChat(text: string): Promise<unknown>;
   subscribeRaceChat(listener: (message: unknown) => void): () => void;
@@ -172,6 +173,8 @@ export function initializeLobbyRace(host: LobbyRaceHost,
       const scoped: RacePresentationConnection = {
         ...connection,
         get hasMotionRecipients() { return connection.hasMotionRecipients; },
+        // Changes during the race, when a player drops in (race-session.ts).
+        get observesMotionOnServer() { return connection.observesMotionOnServer; },
         get motionRoundTripMs() { return connection.motionRoundTripMs; },
         sendRaceChat: text => {
           const current = host.state.room;

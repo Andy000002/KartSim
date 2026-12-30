@@ -1,3 +1,4 @@
+import { drivesAfterRace } from "./race-session";
 import { decodeMotionFrame, isNewerSequence, motionRaceTag, type MotionFrame } from "./motion";
 import { GameMotionDecoder, type DecodedGameMotion } from "./payload";
 import type { RoomSnapshot } from "./protocol";
@@ -129,7 +130,8 @@ export class PeerMesh {
   bind(room?: RoomSnapshot): void {
     if (this.disposed) return;
     const racers = raceMotionMembers(room?.race, room?.members ?? []);
-    const eligible = room?.race && ["loading", "countdown", "racing"].includes(room.phase) &&
+    const eligible = room?.race && (["loading", "countdown", "racing"].includes(room.phase) ||
+        drivesAfterRace(room, this.options.playerId)) &&
       room.race.loadedIds.includes(this.options.playerId) &&
       racers.some(member => member.playerId === this.options.playerId);
     if (!eligible || room.roomId !== this.room?.roomId ||

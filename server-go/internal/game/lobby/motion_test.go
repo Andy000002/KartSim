@@ -109,12 +109,12 @@ func TestMotionRelayFiltering(t *testing.T) {
 	h.lobby.RelayMotion(c, motionFrame(raceID, 2, 0xFF, 171))
 	expect("racing", [4]int{2, 3, 1, 0})
 
-	// A finished race relays nothing.
+	// Racers drive on after the race until the results show, so it still relays.
 	for _, p := range racers {
 		h.must(p, map[string]any{"type": "finish", "roomId": roomID, "raceId": raceID, "elapsedMs": 1})
 	}
 	h.lobby.RelayMotion(a, motionFrame(raceID, 0, 0xFF, 171))
-	expect("finished", [4]int{2, 3, 1, 0})
+	expect("finished", [4]int{2, 4, 2, 0})
 	// Clients outside any room are ignored.
 	h.lobby.RelayMotion(h.newClient(), motionFrame(raceID, 0, 0xFF, 171))
 }
