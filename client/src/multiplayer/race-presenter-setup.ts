@@ -10,6 +10,7 @@ interface Participant {
   profile: { equipment: { itemIds: Record<number, number> } };
   characters: {
     ordinary?: { scene: { getDecorationOwner(): Object3D } };
+    linked?: { scene: { getDecorationOwner(): Object3D } };
   };
   vehicle: {
     imported: { model: unknown; renderScene?: { bySource: Map<unknown, Object3D> } };
@@ -90,7 +91,8 @@ export async function prepareRacePresenterFlyingPet(host: RacePresenterSetupHost
   const petItem = await dependencies.flyingPetItem(library,
     participant.profile.equipment.itemIds[52]);
   if (!petItem) return;
-  const ordinaryScene = participant.characters.ordinary?.scene;
+  // A kart with its own rider (呆萌狗 9, …) carries the pet on that rider.
+  const ordinaryScene = (participant.characters.linked ?? participant.characters.ordinary)?.scene;
   const riderMount = dependencies.serializedRoot(
     participant.vehicle.imported.model).children[6]?.value;
   const renderMount = riderMount

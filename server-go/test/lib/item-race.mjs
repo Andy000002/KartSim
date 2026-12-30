@@ -158,7 +158,7 @@ export const CHANNEL_RULES = Object.freeze({
   itemTeamCombine: { mode: "team", speed: 7 },
 });
 const ITEM_CHANNELS = new Set(["itemIndiCombine", "itemTeamCombine"]);
-const RANDOM_TRACK_CODES = new Set([0, 3, 4, 5, 6, 7, 8, 30, 40]);
+const RANDOM_TRACK_CODES = new Set([0, 3, 4, 5, 6, 7, 8, 9, 30, 40]);
 
 /**
  * The ServerEventValidation the browser passes to parseServerEvent

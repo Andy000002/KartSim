@@ -12,7 +12,7 @@ import { loadResourceLibrary } from "./economy-export/resource-library.mjs";
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 /** Random-track codes of speed rooms and the client card each one names. */
-const CODES = { 3: "hot1", 4: "hot2", 5: "hot3", 6: "hot4", 7: "hot5", 0: "all", 8: "new", 30: "reverse", 40: "speedAll" };
+const CODES = { 3: "hot1", 4: "hot2", 5: "hot3", 6: "hot4", 7: "hot5", 0: "all", 8: "new", 9: "clubSpeed", 30: "reverse", 40: "speedAll" };
 
 const { library } = await loadResourceLibrary(projectRoot);
 const groups = (await timeAttackRandomTrackGroups(library)).filter(group => group.gameType === "speed");

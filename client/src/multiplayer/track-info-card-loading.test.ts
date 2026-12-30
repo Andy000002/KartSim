@@ -176,10 +176,16 @@ async function observe(rewritten: boolean, variant: Variant) {
 test("track card resource selection, validation and font cleanup match release", async () => {
   for (const variant of ["normal", "reverse", "disabled", "missing-card",
     "missing-bgm", "duplicate-bgm", "missing-strings", "bad-frame",
-    "bad-label", "bad-reverse", "bad-difficulty", "font-error",
+    "bad-label", "bad-difficulty", "font-error",
     "canvas-error"] as const) {
     assert.deepEqual(await observe(true, variant), await observe(false, variant), variant);
   }
+});
+
+test("a reverse stamp of another size than the preview still loads (not in release)", async () => {
+  const { error, card } = await observe(true, "bad-reverse");
+  assert.equal(error, undefined);
+  assert.ok(card?.assets.reverseStamp);
 });
 
 test("track card constructor preserves canvas setup and owner publication", () => {

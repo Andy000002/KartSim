@@ -159,7 +159,7 @@ const validation = {
   validChannel: (channel, mode, speed) =>
     channel in channelRules && channelRules[channel].mode === mode && channelRules[channel].speed === speed,
   validGameplay: gameplay => gameplay === undefined || gameplay === "ordinary",
-  validRandomTrackCode: code => [0, 3, 4, 5, 6, 7, 8, 30, 40].includes(code),
+  validRandomTrackCode: code => [0, 3, 4, 5, 6, 7, 8, 9, 30, 40].includes(code),
 };
 
 /** A multiplayer client host like the generated LT class, with the browser's transport code. */

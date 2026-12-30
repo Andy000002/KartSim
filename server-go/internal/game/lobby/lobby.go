@@ -248,7 +248,7 @@ type pendingHello struct {
 
 var (
 	resourceVersions = []string{"p3528", "p3543", "p3553"}
-	randomTrackCodes = []int{0, 3, 4, 5, 6, 7, 8, 30, 40}
+	randomTrackCodes = []int{0, 3, 4, 5, 6, 7, 8, 9, 30, 40}
 	awardMotions     = []int{3, 4, 5, 12}
 	finishPoints     = []int{10, 8, 6, 4, 2, 1, 0, 0}
 )

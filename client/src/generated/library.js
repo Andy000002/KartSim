@@ -456,6 +456,13 @@ const Yc = [
     cardToken: "speedAllRandom_TimeAttack@zz",
   },
   {
+    // Not in the release's rooms: the league card of 计时赛.
+    code: 9,
+    groupId: "speed:clubSpeed:4",
+    title: "专业竞速随机",
+    cardToken: "leagueRandom_TimeAttack@zz",
+  },
+  {
     code: 8,
     groupId: "speed:new:0",
     title: "新图随机",
