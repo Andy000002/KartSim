@@ -20,5 +20,5 @@ test("an engine without exceed.ogg stays silent instead of ending the race", () 
 test("no random pool holds a track multiplayer cannot load", () => {
   for (const [code, ids] of Object.entries(speedPools))
     assert.deepEqual(ids.filter(id => !multiplayerTrackSupported(id)), [], code);
-  assert.equal(multiplayerTrackSupported("castle_S02"), false);
+  assert.equal(multiplayerTrackSupported("facelift_desert_I10"), false);
 });

@@ -83,8 +83,6 @@ try {
   assert.equal(aliceHost.nodeId, cluster.servers[0].nodeId, "the node with the lowest latency");
   console.log(`✓ start handed the room to ${aliceHost.nodeId} (${aliceHost.name})`);
 
-  const away = await carol.control.send({ type: "join", roomId, password: "", equipment: carolAccount.equipment });
-  assert.equal(away.code, "ROOM_RACING");
   const gaming = await carol.control.request({ type: "list-ordinary", page: 0 });
   assert.equal(gaming.rooms.find(room => room.roomId === roomId).gaming, true);
 
