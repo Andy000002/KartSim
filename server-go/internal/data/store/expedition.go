@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"kartsim/internal/data/season"
 	"net/http"
 	"strconv"
 	"strings"
@@ -161,7 +162,7 @@ func expeditionAssetsOf(ctx context.Context, q rowsQueryer, accountID string, no
 		}
 	}
 	rows, err := q.QueryContext(ctx, `SELECT category, item_id, system_key FROM inventory_items
-		WHERE account_id = ? AND category IN (1, 3) AND (expires_at IS NULL OR expires_at > ?)
+		WHERE account_id = ? AND category IN (1, 3) AND quantity > 0 AND (expires_at IS NULL OR expires_at > ?)
 		ORDER BY category, item_id, system_key`, accountID, now)
 	if err != nil {
 		return assets, err
@@ -345,8 +346,10 @@ func (s *Store) StartExpedition(ctx context.Context, data *expedition.Data, acco
 			character, _ := equippedCharacterKart(profile.String)
 			departure.FriendSpecific = expedition.Specific(1, character)
 		}
-		_, err := data.Start(state, departure, now)
-		return err
+		if _, err := data.Start(state, departure, now); err != nil {
+			return err
+		}
+		return seasonProgress(ctx, tx, accountID, now, season.Signal{Kind: "expedition"})
 	})
 }
 

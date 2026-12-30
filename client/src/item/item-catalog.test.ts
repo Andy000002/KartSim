@@ -87,9 +87,10 @@ test("the catalog maps idx, names, folders, CN texts and icons from the original
   assert.deepEqual(titles, {
     2: "大魔王", 3: "飞碟", 4: "水苍蝇", 5: "磁铁", 6: "加速器", 7: "导弹", 8: "香蕉皮",
     9: "水炸弹", 10: "盾牌", 11: "天使", 12: "电磁波", 13: "定时水炸弹", 14: "组队加速器",
+    15: "火箭炮", 16: "幽灵", 19: "水柱炸弹", 22: "可口可乐滚动炸弹", 29: "捆绑毒性炸弹",
     17: "地雷", 33: "追踪导弹", 37: "水地雷", 109: "透视镜", 110: "道具锁", 111: "闪电",
     113: "路障", 114: "乌云", 127: "随机导弹",
-    // The special items (C.4); 119, 126 and 137 have no CN name in itemDescList.xml.
+    // The special items (C.4); 119, 126, 137 and 139 have no CN name in itemDescList.xml.
     1: "黑云", 18: "超级盾牌", 20: "可口可乐水炸弹", 21: "可口可乐定时炸弹", 23: "R博士", 24: "警灯",
     25: "弹性陷阱", 27: "毒性水炸弹", 28: "定时毒性水炸弹", 30: "可口可乐导弹", 31: "特殊加速器",
     32: "黄金导弹", 34: "冰冻水炸弹", 35: "定时冰冻水炸弹", 36: "黄金盾牌", 38: "恶魔阿哥",
@@ -98,9 +99,10 @@ test("the catalog maps idx, names, folders, CN texts and icons from the original
     104: "电磁导弹", 106: "防护警灯", 107: "恐龙导弹", 108: "恐龙爪牙导弹", 112: "雪精灵", 115: "黑云",
     117: "像素导弹", 118: "冰冻水苍蝇", 119: "毒性水苍蝇", 120: "定时水炸弹苍蝇", 126: "狐尾导弹",
     129: "发条炸弹", 130: "锯齿地雷", 131: "特快导弹", 132: "蜜蜂", 134: "舞狮车导弹", 135: "龙卷风",
-    136: "黑豹导弹", 137: "符咒",
+    136: "黑豹导弹", 137: "符咒", 139: "炫金导弹",
   });
   assert.equal(catalog.get(ItemIdx.talisman)!.description, "阻止第一名使用道具|使其无法移动。");
+  assert.equal(catalog.get(ItemIdx.cashPlusRocket)!.description, "发射导弹攻击对手|遮挡对手视野并使车辆减速");
   assert.equal(catalog.get(ItemIdx.waterBomb)!.description, "向前方丢出水炸弹|将对手困进水里");
   assert.equal(catalog.get(ItemIdx.randomRocket)!.description, "可随机向一名比自己领先的车手发射导弹。");
   assert.equal(catalog.byName("guideRocket")!.folder, "rocket");
@@ -116,9 +118,10 @@ test("the catalog maps idx, names, folders, CN texts and icons from the original
   for (const item of catalog.items) {
     assert.ok(catalog.has(catalog.slotIcon(item.idx)), `slot ${item.idx}`);
     assert.ok(catalog.has(catalog.smallIcon(item.idx)), `small ${item.idx}`);
-    // The booster and the team booster never appear in hit notices and have no notice icon.
+    // CN ships no dedicated notice icons for the two boosts, rocket5 or rollingCokeBomb.
     assert.equal(catalog.has(catalog.noticeIcon(item.idx)),
-      item.idx !== ItemIdx.booster && item.idx !== ItemIdx.teamBooster, `notice ${item.idx}`);
+      item.idx !== ItemIdx.booster && item.idx !== ItemIdx.teamBooster && item.idx !== ItemIdx.rocket5 &&
+        item.idx !== ItemIdx.rollingCokeBomb, `notice ${item.idx}`);
     // Every model and sound the base-0 states name resolves to an original file.
     for (const state of item.states.values()) {
       for (const stem of [state.item, state.firing, state.fired])
@@ -156,7 +159,7 @@ test("item behaviours reproduce ITEM_MODE.md Appendix B from the parsed duration
   row(ItemIdx.banana, { use: "drop", delayMs: 500, lifetimeMs: 30000, radius: 2, effect: "spin",
     effectMs: 2000, distance: 4, shieldBlocks: true, angelBlocks: true });
   row(ItemIdx.waterBomb, { use: "throw", target: "area", delayMs: 1000, radius: 10, lifetimeMs: 1000,
-    effect: "trap", effectMs: 2000, escapeShieldMs: 2000, shieldBlocks: false, angelBlocks: true });
+    effect: "trap", effectMs: 2000, escapeShieldMs: 2000, shieldBlocks: true, angelBlocks: true });
   row(ItemIdx.waterFly, { target: "ahead", maxEtaMs: 2000, speed: 60, effect: "trap", effectMs: 1000,
     escapeShieldMs: 2000, shieldBlocks: true, angelBlocks: true });
   for (const [idx, target, use] of [[ItemIdx.rocket, "locked", "aim"], [ItemIdx.guideRocket, "first", "instant"],
@@ -174,8 +177,8 @@ test("item behaviours reproduce ITEM_MODE.md Appendix B from the parsed duration
     factors: { drive: 0.4, drag: 2 }, shieldBlocks: false, angelBlocks: false });
   // EMP covers the team from the end of Use (C.1, C.5).
   row(ItemIdx.emp, { target: "team", delayMs: 500, effect: "emp", effectMs: 1500 });
-  row(ItemIdx.thunderbolt, { target: "all-ahead", delayMs: 500, warningMs: 1600, effect: "shrink",
-    effectMs: 1500, factors: { scale: 0.6, drive: 0.5 }, shieldBlocks: false, angelBlocks: true });
+  row(ItemIdx.thunderbolt, { target: "all-ahead", delayMs: 500, warningMs: 1600, effect: "hold",
+    effectMs: 1500, shieldBlocks: true, angelBlocks: true });
   row(ItemIdx.barricade, { target: "first", delayMs: 1000, distance: 70, riseMs: 266,
     lifetimeMs: 5000, radius: 4.3, effect: "barrier", effectMs: 500, shieldBlocks: true, angelBlocks: true });
   // Stands where it was used for Set.life; whoever drives through gets one 3 s cover (a 1500 ms HUD window).
@@ -186,12 +189,12 @@ test("item behaviours reproduce ITEM_MODE.md Appendix B from the parsed duration
     shieldBlocks: false, angelBlocks: false });
   row(ItemIdx.timeBomb, { use: "attach", target: "area", delayMs: 3000, radius: 15, lifetimeMs: 1000,
     effect: "trap", effectMs: 2000, escapeShieldMs: 2000, hitsTeammates: true,
-    shieldBlocks: false, angelBlocks: true });
+    shieldBlocks: true, angelBlocks: true });
   row(ItemIdx.mine, { use: "drop", delayMs: 500, effect: "launch", effectMs: 1500, radius: 2 });
   row(ItemIdx.waterMine, { effect: "trap", effectMs: 2000, radius: 10, triggerRadius: 2, escapeShieldMs: 2000 });
-  // Only the water and time bombs catch teammates.
+  // The timed bomb fly also catches teammates.
   assert.deepEqual(catalog.items.filter(item => item.behaviour.hitsTeammates).map(item => item.idx)
-    .sort((a, b) => a - b), [9, 13, 20, 21, 27, 28, 34, 35, 44, 47]);
+    .sort((a, b) => a - b), [9, 13, 19, 20, 21, 22, 27, 28, 29, 34, 35, 44, 47, 120]);
   assert.throws(() => itemBehaviour("unknown", new Map()));
   assert.throws(() => itemBehaviour("banana", new Map()), /item.bml 缺少 \w+ 状态/);
 });
@@ -215,7 +218,7 @@ test("paths, string bags and catalog construction follow the original layout", (
 test("the special item registry resolves against item.rho and the slot icons", async () => {
   const library = await loadMirrorLibrary(ITEM_CONTAINERS);
   const catalog = await loadItemCatalog(library);
-  assert.equal(SPECIAL_ITEM_IDS.length, 49);
+  assert.equal(SPECIAL_ITEM_IDS.length, 50);
   assert.equal(new Set(ITEM_REGISTRY.map(item => item.idx)).size, ITEM_REGISTRY.length);
   // special-item-registry.json (research-13 §10): idx, folder and base, re-checked here.
   const registry = Object.fromEntries(SPECIAL_ITEM_REGISTRY.map(item =>
@@ -238,6 +241,7 @@ test("the special item registry resolves against item.rho and the slot icons", a
     130: "cogWheelMine:mine:8", 131: "deliveryRocket:deliveryRocket:0", 132: "honeyBee:honeyBee:0",
     134: "lionMaskRocket:lionMaskRocket:0", 135: "abyssBarricade:abyssBarricade:0",
     136: "pantherRocket:pantherRocket:0", 137: "talisman:talisman:0",
+    139: "cashPlusRocket:cashPlusRocket:0",
   });
   // Each variant's own models: the base was picked by its model, not base 0.
   const model = (idx: number, state: string, field: "item" | "fired" | "firing") =>
@@ -286,7 +290,8 @@ test("special item behaviours follow ITEM_MODE.md C.4 with each base's durations
   for (const idx of [32, 102, 107, 126, 30])
     row(idx, { family: "rocket", use: "aim", target: "locked", maxEtaMs: 1500, effect: "launch",
       effectMs: 1500, shieldBlocks: true, angelBlocks: true });
-  for (const [idx, overlay] of [[99, "tiger"], [136, "panther"], [131, "delivery"], [108, "dinoClaw"]] as const)
+  for (const [idx, overlay] of [[99, "tiger"], [136, "panther"], [131, "delivery"], [108, "dinoClaw"],
+    [139, "cashPlus"]] as const)
     row(idx, { family: "blindRocket", use: "aim", effect: "slow", effectMs: 4000, overlay,
       factors: { drive: 0.4, drag: 2 }, shieldBlocks: true, angelBlocks: true });
   row(134, { family: "lionRocket", effect: "spin", effectMs: 2000, overlay: "lion", noWarning: true });
@@ -296,16 +301,19 @@ test("special item behaviours follow ITEM_MODE.md C.4 with each base's durations
   for (const [idx, trap, postLock] of [[34, 3000, undefined], [20, 2500, undefined], [47, 2000, undefined],
     [27, 2000, 5000], [44, 2000, 5000]] as const)
     row(idx, { family: "waterBomb", use: "throw", target: "area", effect: "trap", effectMs: trap,
-      postLockMs: postLock, radius: 10, shieldBlocks: false, angelBlocks: true, hitsTeammates: true });
-  // The infected bombs have no EscapeAffect (no blue shield) and no AfterBoost (no escape boost).
-  row(27, { escapeShieldMs: undefined, afterBoost: false });
-  row(34, { escapeShieldMs: 2000, afterBoost: true });
+      postLockMs: postLock, radius: 10, shieldBlocks: true, angelBlocks: true, hitsTeammates: true });
+  // Infected bombs lack an EscapeAffect. Special water items need the extended escape boost.
+  row(22, { family: "waterBomb", radius: 15, effectMs: 2500, escapeShieldMs: 2000, afterBoost: true });
+  row(29, { family: "waterBomb", radius: 15, effectMs: 2000, escapeShieldMs: undefined, afterBoost: "extended", postLockMs: 5000 });
+  row(27, { escapeShieldMs: undefined, afterBoost: "extended" });
+  row(34, { escapeShieldMs: 2000, afterBoost: "extended" });
+  row(47, { escapeMinimumMs: false });
   for (const [idx, trap, postLock] of [[21, 2500, undefined], [35, 3000, undefined], [28, 2000, 5000]] as const)
     row(idx, { family: "timeBomb", use: "attach", delayMs: 3000, radius: 15, effectMs: trap,
-      postLockMs: postLock, hitsTeammates: true, shieldBlocks: false, angelBlocks: true });
+      postLockMs: postLock, hitsTeammates: true, shieldBlocks: true, angelBlocks: true });
   row(118, { family: "waterFly", target: "ahead", effectMs: 1500, escapeShieldMs: 2000, shieldBlocks: true });
-  row(119, { family: "waterFly", effectMs: 1000, postLockMs: 2000, shieldBlocks: true, afterBoost: false });
-  row(118, { afterBoost: true });
+  row(119, { family: "waterFly", effectMs: 1000, postLockMs: 2000, shieldBlocks: true, afterBoost: "extended", escapeMinimumMs: false });
+  row(118, { afterBoost: "extended" });
   row(120, { family: "waterbombFly", target: "ahead", maxEtaMs: 2000, effect: "trap", effectMs: 2000,
     escapeShieldMs: 1000, blast: { delayMs: 2000, radius: 15 }, shieldBlocks: true, angelBlocks: true });
   row(132, { family: "honeyBee", target: "ahead", effect: "slow", effectMs: 4000, overlay: "honey",

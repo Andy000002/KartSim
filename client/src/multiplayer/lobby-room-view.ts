@@ -1,8 +1,12 @@
 import { tr } from "../i18n/locale";
 import { formatMultiplayerError } from "./errors";
 import type { LobbyRoom } from "./lobby-actions";
+import type { LobbyDialogHost } from "./lobby-dialogs";
+import { showRoomRiderCard } from "./lobby-rider-card";
+import type { LobbyRoomEmblems } from "./lobby-room-emblems";
 
 export interface RoomView {
+  emblems?: Pick<LobbyRoomEmblems, "refresh">;
   show(): void;
   dispose(): void;
 }
@@ -18,10 +22,12 @@ export interface RoomViewCallbacks {
   settings(): void;
   captureClock(): unknown;
   team(): void;
+  rotationInfo?(): void;
   track(): void;
   garage?: () => void;
   chat(text: string): Promise<boolean>;
   onError(error: unknown): void;
+  info(player: RoomViewPlayer): void;
   kick(player: RoomViewPlayer): void;
   slot(slot: number, closed: boolean): void;
   transfer(player: RoomViewPlayer): void;
@@ -29,7 +35,7 @@ export interface RoomViewCallbacks {
   randomTeam(enabled: boolean): void;
 }
 
-export interface RoomViewHost {
+export interface RoomViewHost extends Pick<LobbyDialogHost, "openDialog" | "cancelDialog"> {
   options: {
     library: unknown;
     root: unknown;
@@ -37,6 +43,7 @@ export interface RoomViewHost {
     garage?: unknown;
     audioContext?(): unknown;
     onPageAudio?(page: string): void;
+    onActivate?(): void;
     status(message: string, error?: boolean): void;
     [key: string]: unknown;
   };
@@ -55,6 +62,7 @@ export interface RoomViewHost {
   cancelCountdownModals(): void;
   changeRoomInfo(): Promise<void>;
   team(): Promise<void>;
+  rotationInfo?(): Promise<void>;
   chooseTrack(): Promise<void>;
   chooseGarage(): Promise<void>;
   sendChat(text: string): Promise<boolean>;
@@ -95,10 +103,12 @@ export async function showLobbyRoom(host: RoomViewHost, load: LoadRoomView): Pro
         settings: () => { void host.changeRoomInfo(); },
         captureClock: () => host.client.captureClock(),
         team: () => { void host.team(); },
+        rotationInfo: () => { void host.rotationInfo?.(); },
         track: () => { void host.chooseTrack(); },
         garage: host.options.garage ? () => { void host.chooseGarage(); } : undefined,
         chat: text => host.sendChat(text),
         onError: error => host.options.status(formatMultiplayerError(error), true),
+        info: player => { void showRoomRiderCard(host, player); },
         kick: player => {
           void host.confirm(tr("发起移出投票"), tr("对 {value} 发起移出投票？", { value: String(player.name) }), () => {
             const current = host.state.room;

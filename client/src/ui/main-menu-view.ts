@@ -1,3 +1,5 @@
+import { drawAtlasUv } from "./atlas-slice";
+import { lobbyIllustrations, loadingArt } from "./season-art";
 import { CanvasHitController, type CanvasHitRegion } from "./canvas-hit-controller";
 import { C9, E9, Ft, G1, T, V0, ct, f5, m9, p2, s2, st } from "../generated/formats.js";
 import { U1 } from "../generated/library.js";
@@ -11,10 +13,8 @@ import { AI_TRAINING_ROOM_URL, isLocalDeployment } from "./local-deployment";
 
 /**
  * The release MainMenuStage home, stage_mainMenu.rho/mq_window@cn.bml
- * (container "mainmenu"), drawn with its own textures and strings. Panels the
- * release filled from server data are filled from local release art: the
- * promotion carousel shows the race loading illustrations, the kart pass shows
- * its "coming soon" boards and the event list keeps only its title bar.
+ * (container "mainmenu"), drawn with its own textures and strings. The
+ * current home view binds this art to live account, pass and event data.
  *
  * The same view also draws the release 单人游戏 page, the "singleplay_pop"
  * tab of that layout: category tabs on the left with their mode cards, and
@@ -37,6 +37,9 @@ export interface MainMenuAssets {
   strings: Map<string, string>;
   channels: Array<{ channel: string; states: Texture[] }>;
   banners: Texture[];
+  /** Original 16:9 lobby illustrations, separate from the wide seasonal strips. */
+  lobbyBanners?: Texture[];
+  bannerNames?: string[];
   backdrop?: Texture;
   font: FontFace;
   story?: StoryTabArt;
@@ -94,22 +97,31 @@ export interface ReplayBrowseHeader {
   settings: string;
 }
 
-export type LobbyEventId = "treasureHunt" | "gacha";
+export type LobbyEventId = "treasureHunt" | "gacha" | "bingo" | "exchange" | "pixel" |
+  "online" | "jackpot" | "attendance" | "mix" | "duel" | "promise" | "wish" | "wishReady";
 
-/**
- * The lobby 活动 buttons the rewrite runs (zeta_/cn/content/eventMenu.xml
- * TreasureHuntBtn event_thg_0 and LimitedGachaBtn limitedGacha_0; the latter
- * opens the 精品道具场).
- */
+// Keep the original three lobby buttons first. Further events share the same grid.
 const LOBBY_EVENTS: ReadonlyArray<{ id: LobbyEventId; label: string; image: string }> = [
-  { id: "treasureHunt", label: tr("寻宝活动"), image: "event_thg_0" },
-  { id: "gacha", label: tr("精品道具"), image: "limitedGacha_0" },
+  { id: "treasureHunt", label: "寻宝活动", image: "event_thg_0" },
+  { id: "gacha", label: "精品道具", image: "limitedGacha_0" },
+  { id: "bingo", label: "BINGO2", image: "bingoGacha_0" },
+  { id: "online", label: "在线有礼", image: "event_time_0" },
+  { id: "jackpot", label: "天降财神", image: "event_lucky_0" },
+  { id: "duel", label: "赛道对决", image: "event_trackVS_" },
+  { id: "mix", label: "合成", image: "합성유도_@zz" },
+  { id: "pixel", label: "像素娃娃机", image: "main_blockcatch_0" },
+  { id: "exchange", label: "繁荣兑换所", image: "event_exchange_0" },
+  { id: "attendance", label: "签到任务", image: "event_missioncheck_0" },
+  { id: "promise", label: "约定", image: "lobbybtn_dizniPromise_@zz" },
+  { id: "wish", label: "心愿", image: "lobbybtn_dizniWish1_@zz" },
+  { id: "wishReady", label: "心愿", image: "lobbybtn_dizniWish2_@zz" },
 ];
 
 export type MainMenuPage = "home" | "single";
 
 /** One chapter card on the 故事模式 tab. */
 export interface StoryMenuChapter {
+  id?: number;
   name: string;
   title: string;
   subTitle?: string;
@@ -193,6 +205,8 @@ export interface MainMenuOptions {
   onPractice?(): void;
   /** 排位计时赛 on the single-play page: the ranking window (TIMEATTACK.md). */
   onRanking?(): void;
+  onCompetitive?(): void;
+  onDuel?(): void;
   onAIRanking?(): void;
   /** 回放 on the single-play page: a 我的回放 card plays its record. */
   onReplay?(entry: ReplayMenuEntry): void;
@@ -248,12 +262,7 @@ const FAVORITE_CHANNELS = [
   { channel: "speedIndiCombine", image: "cn_스개_통합_0" },
   { channel: "speedTeamCombine", image: "cn_스팀_통합_0" },
 ];
-/**
- * The release lobby draws img_mainSideBG (a black edge vignette) over a 3D
- * lobby scene the Web build does not have; one release loading illustration
- * stands in as the backdrop and the other four rotate as promotion banners.
- */
-const BACKDROP = "백기사_신_로딩페이지_1600";
+/** Off-season fallback art for clients without a promotion schedule. */
 const BANNERS = ["블랙샤크 신 로딩페이지_1600", "스토커 신 로딩페이지_1600",
   "웨이브 신 로딩페이지_1600", "공동묘지페리_로딩페이지_1600"];
 /** Keys the cn string bag lacks. */
@@ -341,7 +350,7 @@ export function coverCrop(source: { width: number; height: number },
   return { x: (source.width - width) / 2, y: (source.height - height) / 2, width, height };
 }
 
-async function decode(file: ResourceFile): Promise<Texture> {
+export async function decodeMenuArt(file: ResourceFile): Promise<Texture> {
   const image = await p2(await file.bytes()) as
     { width: number; height: number; pixels: ArrayLike<number> };
   const canvas = document.createElement("canvas");
@@ -366,7 +375,7 @@ export async function loadMainMenuAssets(library: MainMenuLibrary): Promise<Main
     let pending = cache.get(key);
     if (!pending) {
       // Art the release fetched from its servers may be missing locally; skip it.
-      pending = Promise.resolve().then(() => decode(find(roots, name))).catch(() => undefined);
+      pending = Promise.resolve().then(() => decodeMenuArt(find(roots, name))).catch(() => undefined);
       cache.set(key, pending);
     }
     return pending;
@@ -397,9 +406,14 @@ export async function loadMainMenuAssets(library: MainMenuLibrary): Promise<Main
         texture(CHANNEL_ROOTS, `${entry.image}${index}`))),
     })))).filter((entry): entry is { channel: string; states: Texture[] } =>
       entry.states.every(Boolean));
-    const banners = (await Promise.all(BANNERS.map(name =>
+    const now = Date.now();
+    const names = lobbyIllustrations(now);
+    const scheduled = names.length > 0;
+    const lobbyBanners = (await Promise.all(BANNERS.map(name =>
       texture(["zeta_/cn/loading"], name)))).filter((item): item is Texture => !!item);
-    const backdrop = await texture(["zeta_/cn/loading"], BACKDROP);
+    const banners = scheduled ? (await Promise.all(names.map(name =>
+      texture(["zeta_/cn/promote"], name)))).filter((item): item is Texture => !!item) : lobbyBanners;
+    const backdrop = await texture(["zeta_/cn/loading"], loadingArt(now));
     sharedBackdrop = backdrop ?? sharedBackdrop;
     const frames = () => s2Promise(find(["gui_/monocoque"], "frame", ".bml"));
     const story = await loadStoryTabArt(root, texture, frames);
@@ -417,10 +431,10 @@ export async function loadMainMenuAssets(library: MainMenuLibrary): Promise<Main
     const textButton = await loadTextButtonArt(texture, frames).catch(() => undefined);
     const events = (await Promise.all(LOBBY_EVENTS.map(async entry => ({
       id: entry.id, label: entry.label,
-      states: await Promise.all([1, 2, 3, 4].map(index => texture(ROOTS, `${entry.image}${index}`))),
+      states: await Promise.all([1, 2, 3, 4].map(index => texture([...ROOTS, "gui_/window/menu"], entry.image.replace(/(@zz)?$/, `${index}$1`)))),
     })))).filter((entry): entry is { id: LobbyEventId; label: string; states: Texture[] } =>
       entry.states.every(Boolean));
-    return { root, textures, strings, channels, banners, backdrop, font, story, events, riderSchool, training, replay,
+    return { root, textures, strings, channels, banners, lobbyBanners, bannerNames: names, backdrop, font, story, events, riderSchool, training, replay,
       textButton };
   } catch (error) {
     G1(font);
@@ -535,6 +549,7 @@ export class MainMenuView {
   private replayHeader?: ReplayBrowseHeader;
   private replayLoading = false;
   private storyFocus?: string;
+  private targetChapter?: number;
   private storyListRect?: Rect;
   private license?: LicenseMenu;
   private licenseLevel?: number;
@@ -603,6 +618,7 @@ export class MainMenuView {
   }
 
   selectCategory(category: SingleCategory): void {
+    this.targetChapter = undefined;
     this.category = category;
     this.render();
     this.options.onCategory?.(category);
@@ -633,8 +649,23 @@ export class MainMenuView {
   }
 
   /** Chapters for the 故事模式 tab; undefined while they load. */
+  /** Focus a return mission even if its chapter list is still loading. */
+  focusStoryChapter(id: number): void {
+    const index = this.story?.findIndex(chapter => chapter.id === id) ?? -1;
+    if (index < 0) {
+      this.targetChapter = id;
+      return;
+    }
+    this.targetChapter = undefined;
+    this.storyFocus = this.story![index]!.name;
+    this.storyRow = Math.min(this.maxStoryRow(), Math.floor(index / 2));
+    this.render();
+  }
+
   setStoryChapters(chapters: StoryMenuChapter[] | undefined): void {
     this.story = chapters;
+    if (this.targetChapter && chapters?.some(chapter => chapter.id === this.targetChapter))
+      return this.focusStoryChapter(this.targetChapter);
     this.storyRow = Math.min(this.storyRow, this.maxStoryRow());
     this.render();
   }
@@ -777,9 +808,7 @@ export class MainMenuView {
     } else if (textures) {
       const texture = textures[0]!;
       const uv = attribute(node, "uvRect")?.split(/\s+/).map(Number);
-      if (uv?.length === 4)
-        this.context.drawImage(texture.image, uv[0]!, uv[1]!, uv[2]! - uv[0]!,
-          uv[3]! - uv[1]!, rect.x, rect.y, rect.width, rect.height);
+      if (uv?.length === 4) drawAtlasUv(this.context, texture.image, uv, rect);
       else this.context.drawImage(texture.image, rect.x, rect.y, rect.width, rect.height);
     }
 
@@ -870,7 +899,9 @@ export class MainMenuView {
   }
 
   private action(name: string): (() => void) | undefined {
-    if (name === "timeAttackCompetitiveBtn") return () => this.options.onTimeAttack();
+    if (name === "timeAttackCompetitiveBtn" || name === "timeAttack_competitive")
+      return this.options.onCompetitive ?? this.options.onRanking ?? this.options.onTimeAttack;
+    if (name === "timeAttack_train_vs") return this.options.onDuel;
     if (this.currentPage !== "single") return undefined;
     if ((SINGLE_CATEGORIES as readonly string[]).includes(name))
       return () => this.selectCategory(name as SingleCategory);
@@ -884,8 +915,7 @@ export class MainMenuView {
       if (name === "prev") return page > 0 ? () => this.turnReplayPage(-1) : undefined;
       if (name === "next") return page < this.maxReplayPage(this.replayTab) ? () => this.turnReplayPage(1) : undefined;
     }
-    // 竞争排位赛 (seasonal ranked, dialog2_timeAttackCompetitive) is not built yet.
-    if (name === "timeAttack_competitive") return () => this.showNotice(tr("竞争排位赛暂未开放"));
+
     const license = /^riderSchool_Level([1-6])$/.exec(name);
     if (license) return () => this.selectLicense(Number(license[1]));
     const training = /^trainingCenter_Level([1-3])$/.exec(name);
@@ -1387,7 +1417,7 @@ export class MainMenuView {
   }
 
   private label(node: MainMenuNode, name: string): string {
-    if (name === "timeAttackCompetitiveBtn") return tr("计时赛");
+    if (name === "timeAttackCompetitiveBtn" || name === "timeAttack_competitive") return tr("竞争排位赛");
     if (name === "prev") return tr("上一页");
     if (name === "next") return tr("下一页");
     return tr(SINGLE_LABELS[name] ?? this.text(node) ?? name);

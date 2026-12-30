@@ -1,4 +1,6 @@
-import { tr } from "../i18n/locale";
+import { specialMode } from "./rotation-rules";
+import { rpModeLabel, rpPool, seasonRP } from "./season-rp";
+import { gameLocale, tr } from "../i18n/locale";
 /** Gameplay channel names and the original room creation dropdown template. */
 
 import { BRAVE_CHANNEL, BRAVE_LABEL } from "./lobby-brave-mode";
@@ -21,6 +23,9 @@ export interface RoomDropdownDependencies {
 export function roomChannelNames(mode: string,
   ordinary: Record<string, string>, rp: Record<string, string>):
     Record<string, string> {
+  const special = specialMode(mode);
+  if (special) return { [special.channel]: special.name };
+  if (seasonRP(mode)) return { [rpPool(mode)!.channel]: rpModeLabel(mode) };
   if (mode === "brave") return { [BRAVE_CHANNEL]: tr(BRAVE_LABEL) };
   if (mode === "deathmatch") return { [DEATHMATCH_CHANNEL]: tr(DEATHMATCH_LABEL) };
   if (mode === "roadblock") return { speedIndiCombine: tr("挡人模式（Web）") };
@@ -30,12 +35,12 @@ export function roomChannelNames(mode: string,
   };
   if (mode === "giant") return { speedIndiCombine: tr("巨人模式") };
   if (mode === "brawl") return { speedIndiCombine: tr(BRAWL_LABEL) };
-  if (mode === "rp") return Object.fromEntries(Object.entries(rp).map(([key, value]) => [key, tr(value)]));
+  if (mode === "rp") return gameLocale() === "zh-CN" ? rp : Object.fromEntries(Object.entries(rp).map(([key, value]) => [key, tr(value)]));
   if (mode === "lte") return {
     speedIndiCombine: tr("个人LTE Web试玩"),
     speedTeamCombine: tr("组队LTE Web试玩"),
   };
-  if (mode === "ordinary") return Object.fromEntries(Object.entries(ordinary).map(([key, value]) => [key, tr(value)]));
+  if (mode === "ordinary") return gameLocale() === "zh-CN" ? ordinary : Object.fromEntries(Object.entries(ordinary).map(([key, value]) => [key, tr(value)]));
   if (mode === "shadow") return {
     speedIndiCombine: tr("个人幽灵标准"),
     speedTeamCombine: tr("组队幽灵标准"),

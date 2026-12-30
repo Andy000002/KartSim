@@ -38,6 +38,8 @@ type BoxOpening struct {
 	Rewards []BoxReward     `json:"rewards"`
 	Left    int             `json:"left"`  // boxes of this kind left
 	Items   []InventoryItem `json:"items"` // the inventory rows changed
+	Bingo   *BingoProgress  `json:"bingo,omitempty"`
+	Prizes  []Draw          `json:"prizes,omitempty"`
 }
 
 // OpenBox opens one box (category 24, item boxID); roll draws uniform
@@ -75,6 +77,16 @@ func (s *Store) OpenBox(ctx context.Context, data *lottery.Data, accountID strin
 		if box.RpLimit > 0 && l.exp < int64(box.RpLimit) {
 			return errBoxRpLimit
 		}
+		var bingo *BingoProgress
+		bingoTx := newLotteryTx(l, data)
+		if data.IsBingoItem(boxID) {
+			if bingo, err = bingoTx.loadBingo(intRand(roll)); err != nil {
+				return err
+			}
+			if err := bingoReadinessError(bingo, data); err != nil {
+				return err
+			}
+		}
 		if box.Key > 0 {
 			if _, err := consumeItem(ctx, tx, accountID, lottery.Category, box.Key, 1, now); err != nil {
 				if errors.Is(err, errNotEnoughItems) {
@@ -86,9 +98,20 @@ func (s *Store) OpenBox(ctx context.Context, data *lottery.Data, accountID strin
 		if result.Left, err = consumeItem(ctx, tx, accountID, lottery.Category, boxID, 1, now); err != nil {
 			return err
 		}
-		reward, ok := lottery.Draw(rewards, roll)
+		limited, err := bingoTx.limited(box, intRand(roll))
+		if err != nil {
+			return err
+		}
+		var reward lottery.Reward
+		ok := false
+		if limited != nil {
+			reward.StockID = limited.StockID
+			ok = true
+		} else {
+			reward, ok = lottery.Draw(rewards, roll)
+		}
 		// retryCount: draw again while the prize is one item already owned for good.
-		for retry := 0; ok && retry < box.Retry; retry++ {
+		for retry := 0; ok && limited == nil && retry < box.Retry; retry++ {
 			if owned, err := s.ownsForGood(ctx, tx, accountID, data.Stock(reward.StockID), now); err != nil {
 				return err
 			} else if !owned {
@@ -115,6 +138,19 @@ func (s *Store) OpenBox(ctx context.Context, data *lottery.Data, accountID strin
 			return err
 		}
 		result.Items = append(result.Items, left)
+		if bingo != nil {
+			if _, result.Prizes, err = bingoTx.advanceBingo(bingo, boxID, intRand(roll), requestID+":bingo"); err != nil {
+				return err
+			}
+			result.Bingo = bingo
+		}
+		if mileage, event, ok := data.MileageOf(boxID); ok && !event {
+			prizes, err := bingoTx.advanceMileage(mileage, requestID+":box")
+			if err != nil {
+				return err
+			}
+			result.Prizes = append(result.Prizes, prizes...)
+		}
 		encoded, err := json.Marshal(result)
 		if err != nil {
 			return err
@@ -135,7 +171,7 @@ func (s *Store) ownsForGood(ctx context.Context, tx *sql.Tx, accountID string, i
 	}
 	var expires sql.NullInt64
 	err := tx.QueryRowContext(ctx, `SELECT expires_at FROM inventory_items
-		WHERE account_id = ? AND category = ? AND item_id = ? AND system_key = ''`,
+		WHERE account_id = ? AND category = ? AND item_id = ? AND system_key = '' AND quantity > 0`,
 		accountID, items[0].Category, items[0].ItemID).Scan(&expires)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil

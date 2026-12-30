@@ -1,7 +1,10 @@
 import { licenseItemsOf } from "../license/license-item-race";
+import { storyRaceOf } from "../story/story-race";
+import { resetStoryCourse } from "../story/story-course";
 import { attachRaceHazardTraps } from "./race-hazard-traps";
 import type { TimeAttackAction } from "./lifecycle";
 import { formulaOf } from "../formula/formula-runtime";
+import { rankedRaceOf } from "./ranked-race";
 import { aiRaceOf, resetAIRace } from "./ai-race";
 
 interface Resettable {
@@ -11,6 +14,7 @@ interface Resettable {
 interface RaceTrack {
   data: {
     trackId: string;
+    sections?: readonly { surface: string }[];
     weather?: { rainEnabled?: boolean; rainOnStart?: boolean; snowEnabled?: boolean };
   };
   resetRender(atMs: number, camera: unknown, firstAxis: unknown, secondAxis: unknown): void;
@@ -185,18 +189,22 @@ export function restartTimeAttackRace(
   const recorder = dependencies.createRecorder(dependencies.recordingKey(track.data.trackId));
   const equipment = host.currentGhostEquipment();
   if (equipment) {
+    const competitive = rankedRaceOf(host.session.selection)?.competitive;
     recorder.addParticipant({
       sample: atMs => stage.captureGhostRuntime(
         dependencies.ghostRelativeTime(atMs, host.session.lifecycle.startAtMs),
       ),
       equipment,
       startSlot: host.currentPlayerSlot,
-      recordingDurationMs: aiRaceOf(host.session.selection)?.input.durationMs !== undefined
+      recordingDurationMs: competitive ? 607_100 : aiRaceOf(host.session.selection)?.input.durationMs !== undefined
         ? aiRaceOf(host.session.selection)!.input.durationMs + 7100 : undefined,
     });
   }
   host.ghostRecorder = recorder;
   host.session.coordinator = stage.createCoordinator(admission, track, physics);
+  const ai = storyRaceOf(host.session.selection)?.license?.ai;
+  if (ai?.config.mode === "speed") ai.reset();
+  resetStoryCourse(host.session.selection, track.data.sections ?? []);
   // 驾照考试 item steps: fresh items and targets, the boxes paired with the new coordinator.
   licenseItemsOf(host.session)?.restart(host.session.coordinator as never);
   // The carriers' water mines pair with the new coordinator; a bubble of the last start ends.

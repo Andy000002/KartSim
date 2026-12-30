@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"kartsim/internal/data/season"
 	"net/http"
 	"strings"
 
@@ -74,6 +75,7 @@ type AccountSummary struct {
 	Account   Account
 	CreatedAt int64
 	Wallet    Wallet
+	Batteries BatterySummary
 	Exp       int64
 	Stats     SummaryStats
 	Onboarded bool
@@ -94,7 +96,7 @@ type StarterChoice struct {
 // progress rows (with the starting lucci) when they do not exist yet.
 func (s *Store) AccountSummary(ctx context.Context, accountID string, now int64) (AccountSummary, bool, error) {
 	for attempt := 0; ; attempt++ {
-		summary, found, complete, err := readSummary(ctx, s.db, accountID)
+		summary, found, complete, err := readSummary(ctx, s.db, accountID, now)
 		if err != nil || !found || complete || attempt > 0 {
 			return summary, found, err
 		}
@@ -112,22 +114,26 @@ func (s *Store) AccountSummary(ctx context.Context, accountID string, now int64)
 
 // readSummary reads a summary; complete is false while the account has no
 // wallet or progress row.
-func readSummary(ctx context.Context, q queryer, accountID string) (summary AccountSummary, found, complete bool, err error) {
+func readSummary(ctx context.Context, q queryer, accountID string, now int64) (summary AccountSummary, found, complete bool, err error) {
 	var (
 		coupon, lucci, koin, exp sql.NullInt64
 	)
 	err = q.QueryRowContext(ctx, `SELECT a.id, a.username, a.nickname, a.admin, a.created_at,
 			w.coupon, w.lucci, w.koin, p.exp,
+			COALESCE((SELECT SUM(remaining) FROM activity_batteries WHERE account_id=a.id),0),
+			COALESCE(b.expires_at,0), COALESCE(b.remaining,0),
 			COALESCE(s.races, 0), COALESCE(s.wins, 0), COALESCE(s.podiums, 0), COALESCE(s.points, 0),
 			o.account_id IS NOT NULL, COALESCE(ls.level, 0), COALESCE(ls.pro_until, 0)
 		FROM accounts a
 		LEFT JOIN wallets w ON w.account_id = a.id
+		LEFT JOIN activity_batteries b ON b.account_id=a.id AND b.expires_at=(SELECT MIN(ab.expires_at) FROM activity_batteries ab WHERE ab.account_id=a.id AND ab.expires_at>0)
 		LEFT JOIN account_progress p ON p.account_id = a.id
 		LEFT JOIN player_stats s ON s.account_id = a.id
 		LEFT JOIN account_onboarding o ON o.account_id = a.id
 		LEFT JOIN license_state ls ON ls.account_id = a.id
 		WHERE a.id = ?`, accountID).Scan(&summary.Account.ID, &summary.Account.Username, &summary.Account.Nickname,
 		&summary.Account.Admin, &summary.CreatedAt, &coupon, &lucci, &koin, &exp,
+		&summary.Batteries.Activity, &summary.Batteries.ExpiresAt, &summary.Batteries.Expiring,
 		&summary.Stats.Races, &summary.Stats.Wins, &summary.Stats.Podiums, &summary.Stats.Points, &summary.Onboarded,
 		&summary.License, &summary.ProUntil)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -137,7 +143,8 @@ func readSummary(ctx context.Context, q queryer, accountID string) (summary Acco
 	}
 	summary.Wallet = Wallet{Coupon: coupon.Int64, Lucci: lucci.Int64, Koin: koin.Int64}
 	summary.Exp = exp.Int64
-	return summary, true, coupon.Valid && exp.Valid, nil
+	summary.Batteries.Paid = coupon.Int64 - summary.Batteries.Activity
+	return summary, true, coupon.Valid && exp.Valid && (summary.Batteries.ExpiresAt == 0 || summary.Batteries.ExpiresAt > now), nil
 }
 
 // Inventory lists the account's unexpired items. A used-up stack (quantity
@@ -359,7 +366,7 @@ func (s *Store) AccountProfile(ctx context.Context, accountID string) (string, b
 
 // SaveAccountProfile stores the account-bound client profile.
 func (s *Store) SaveAccountProfile(ctx context.Context, accountID, profile string, now int64) error {
-	err := saveProfile(ctx, s.db, accountID, profile, now)
+	err := s.saveGarageProfile(ctx, accountID, profile, now)
 	if missingParent(err) {
 		return errAccountNotFound
 	}
@@ -394,9 +401,10 @@ type Purchase struct {
 // PurchaseResult is the body of POST /api/shop/purchase. A replay of the
 // same request id returns the stored original.
 type PurchaseResult struct {
-	Wallet     Wallet        `json:"wallet"`
-	Item       InventoryItem `json:"item"`
-	PurchaseID int64         `json:"purchaseId"`
+	Batteries  BatterySummary `json:"batteries"`
+	Wallet     Wallet         `json:"wallet"`
+	Item       InventoryItem  `json:"item"`
+	PurchaseID int64          `json:"purchaseId"`
 }
 
 // Purchase buys an offer in one transaction under the wallet lock
@@ -448,7 +456,7 @@ func (s *Store) Purchase(ctx context.Context, in Purchase) (PurchaseResult, erro
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
-		active := owned && (!expires.Valid || expires.Int64 > in.Now)
+		active := owned && quantity > 0 && (!expires.Valid || expires.Int64 > in.Now)
 		item := InventoryItem{Category: in.Item.Category, ItemID: in.Item.ItemID, Quantity: 1, Source: SourceShop}
 		if in.Item.IsAdditional {
 			// Count items are not consumed yet: buying again adds to the pile.
@@ -505,6 +513,7 @@ func (s *Store) Purchase(ctx context.Context, in Purchase) (PurchaseResult, erro
 			return err
 		}
 		result.Wallet = l.wallet
+		result.Batteries = l.batterySummary()
 		result.Item = item
 		encoded, err := json.Marshal(result)
 		if err != nil {
@@ -561,6 +570,7 @@ const TimeAttackTolerance = 3_000
 
 // TimeAttackResult is what settling a run granted.
 type TimeAttackResult struct {
+	Contest   *ContestResult        `json:"contest,omitempty"`
 	Exp       int64                 `json:"exp"`
 	Lucci     int64                 `json:"lucci"`
 	NewRecord bool                  `json:"newRecord"`
@@ -600,7 +610,13 @@ func (s *Store) SettleTimeAttack(ctx context.Context, run TimeAttackRun) (TimeAt
 			if track != run.TrackID || elapsed != run.ElapsedMs {
 				return errRequestIDReuse
 			}
-			return json.Unmarshal([]byte(stored), &result)
+			if err := json.Unmarshal([]byte(stored), &result); err != nil {
+				return err
+			}
+			if (result.Contest != nil) != (run.Mode == timeattack.ModeCompetitive) {
+				return errRequestIDReuse
+			}
+			return nil
 		}
 		var (
 			stored, storedTrack string
@@ -659,7 +675,11 @@ func (s *Store) SettleTimeAttack(ctx context.Context, run TimeAttackRun) (TimeAt
 				return err
 			}
 		}
-		if run.Mode != "" {
+		if run.Mode == timeattack.ModeCompetitive {
+			if err := settleContest(ctx, tx, run, &result); err != nil {
+				return err
+			}
+		} else if run.Mode != "" {
 			if run.Mode == timeattack.ModeRanked {
 				if err := settleRankedEntry(ctx, tx, run); err != nil {
 					return err
@@ -717,7 +737,8 @@ func (s *Store) SettleTimeAttack(ctx context.Context, run TimeAttackRun) (TimeAt
 		if err != nil {
 			return err
 		}
-		if !result.Capped {
+		if !result.Capped || result.Contest != nil {
+			// Competitive receipts also outlive the next run when capped.
 			// The ledger rows reference this request id; past the daily cap
 			// nothing was granted and only timeattack_state remembers the run.
 			if _, err := tx.ExecContext(ctx, `INSERT INTO timeattack_runs(account_id, request_id, track_id, elapsed_ms,
@@ -731,6 +752,11 @@ func (s *Store) SettleTimeAttack(ctx context.Context, run TimeAttackRun) (TimeAt
 			return err
 		}
 		// And a 练习计时赛 quest run (MENUS.md 2).
+		if run.Mode == timeattack.ModeRanked || run.Mode == timeattack.ModePractice && len(run.Goals) == 0 {
+			if err := seasonProgress(ctx, tx, run.AccountID, run.Now, season.Signal{Kind: run.Mode, Track: run.TrackID}); err != nil {
+				return err
+			}
+		}
 		if err := addQuestProgress(ctx, tx, run.AccountID, quest.Race{Channel: quest.ChannelTimeAttack, Finished: true,
 			Rank: 1}, run.Now); err != nil {
 			return err
@@ -771,13 +797,14 @@ const GrantExp = "exp"
 
 // Grant is an admin's change to one account (POST /api/admin/grant).
 type Grant struct {
-	AccountID string
-	Currency  string // coupon, lucci, koin or GrantExp
-	Amount    int64  // non-zero; negative takes away
-	Admin     string // the admin's username, recorded in the ledger ref
-	RequestID string // idempotency key (UUID)
-	Note      string
-	Now       int64
+	ActivityDays int
+	AccountID    string
+	Currency     string // coupon, lucci, koin or GrantExp
+	Amount       int64  // non-zero; negative takes away
+	Admin        string // the admin's username, recorded in the ledger ref
+	RequestID    string // idempotency key (UUID)
+	Note         string
+	Now          int64
 }
 
 // GrantResult reports what an admin grant changed.
@@ -804,18 +831,19 @@ func (s *Store) AdminGrant(ctx context.Context, grant Grant) (GrantResult, error
 		}
 		// The primary key decides between concurrent uses of one request id:
 		// a second insert waits for the first transaction and then fails.
-		_, err = tx.ExecContext(ctx, `INSERT INTO admin_grants(admin, request_id, account_id, currency, amount, created_at)
-			VALUES(?, ?, ?, ?, ?, ?)`, grant.Admin, grant.RequestID, grant.AccountID, grant.Currency, grant.Amount, grant.Now)
+		_, err = tx.ExecContext(ctx, `INSERT INTO admin_grants(admin, request_id, account_id, currency, amount, created_at, activity_days)
+			VALUES(?, ?, ?, ?, ?, ?, ?)`, grant.Admin, grant.RequestID, grant.AccountID, grant.Currency, grant.Amount, grant.Now, grant.ActivityDays)
 		if _, duplicate := duplicateKey(err); duplicate {
 			var (
+				activityDays      int
 				account, currency string
 				amount            int64
 			)
-			if err := tx.QueryRowContext(ctx, `SELECT account_id, currency, amount FROM admin_grants
-				WHERE admin = ? AND request_id = ?`, grant.Admin, grant.RequestID).Scan(&account, &currency, &amount); err != nil {
+			if err := tx.QueryRowContext(ctx, `SELECT account_id, currency, amount, activity_days FROM admin_grants
+				WHERE admin = ? AND request_id = ?`, grant.Admin, grant.RequestID).Scan(&account, &currency, &amount, &activityDays); err != nil {
 				return err
 			}
-			if account != grant.AccountID || currency != grant.Currency || amount != grant.Amount {
+			if account != grant.AccountID || currency != grant.Currency || amount != grant.Amount || activityDays != grant.ActivityDays {
 				return errRequestIDReuse
 			}
 			result.Duplicate, result.LevelUps = true, []economy.LevelReward{}
@@ -833,7 +861,14 @@ func (s *Store) AdminGrant(ctx context.Context, grant Grant) (GrantResult, error
 		if grant.Amount > 0 && grant.Amount > MaxBalance-balance {
 			return errBalanceLimit
 		}
-		applied, err := l.add(currency, grant.Amount, ReasonAdmin, ref, grant.Note)
+		var until int64
+		if grant.ActivityDays != 0 {
+			if !ValidActivityGrant(grant.Currency, grant.Amount, grant.ActivityDays) {
+				return errInvalidActivity
+			}
+			until = season.DayStart(grant.Now, 0) + int64(grant.ActivityDays)*dayMillis
+		}
+		applied, err := l.applyBalance(currency, grant.Amount, ReasonAdmin, ref, grant.Note, until)
 		if err != nil {
 			return err
 		}

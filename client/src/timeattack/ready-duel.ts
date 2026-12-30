@@ -18,7 +18,7 @@ import { storyGhostSources } from "./ready-story";
 import { formatRecordTime, settleDuelRace, timeAttackErrorMessage } from "./timeattack-api";
 
 const TITLE = "赛道对决";
-/** Each stage's NPC recording (timeAttackMission.xml mission ksv), in DataPack4. */
+/** Each stage's NPC recording (timeAttackMission.xml mission ksv), in the current catalog or DataPack4. */
 const DUEL_KSV_ROOT = "zeta_/cn/content/timeAttack/ksv";
 
 interface CatalogEntry { itemId: number; path: string }
@@ -63,7 +63,7 @@ export async function startDuelRace(controller: ReadyDuelController, selection: 
   const catalog = await library.timeAttackGarageCatalog();
   const advantageMs = duel.stage.difficulties[duel.difficulty]?.advantageMs ?? 0;
   const targetMs = duel.stage.targetMs + advantageMs;
-  // The duel runs on the event's track, whatever track the window shows.
+  // Resolve the same event path as the Ready card, retaining the practice selection for the return trip.
   const tracks = await library.timeAttackTrackCatalog();
   const track = findTrackChoice(tracks, duel.event.trackId);
   if (!track) throw new Error(tr("赛道 {track} 不在本地资源中", { track: duel.event.trackId }));

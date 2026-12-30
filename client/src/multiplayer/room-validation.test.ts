@@ -286,7 +286,7 @@ test("item rooms are valid on the item channels in every phase", () => {
       assert.equal(isValidRoomSnapshot(itemRoom({ phase, mode })), true, `${mode}/${phase}`);
     }
   }
-  for (const code of [0, 3, 4, 5, 6, 7, 8, 30]) {
+  for (const code of [0, 3, 4, 5, 6, 7, 8, 20, 30]) {
     assert.equal(isValidRoomSnapshot(itemRoom({ randomTrackCode: code })), true, `random ${code}`);
   }
 });
@@ -420,4 +420,114 @@ test("隊伍隨機分配 is a boolean of team rooms, on the room and on its race
   const soloRace = room({ phase: "loading" });
   soloRace.race.randomTeam = true;
   assert.equal(isValidRoomSnapshot(soloRace), false);
+});
+
+test("seasonal RP snapshots require the complete matching draw for every player", async () => {
+  const { wI, Z00, t7, mI } = await import("../generated/library.js");
+  const { default: data } = await import("./rp.json", { with: { type: "json" } });
+  for (const gameplay of ["rpSpeed", "rpItem"] as const) {
+    const pool = data[gameplay];
+    for (const { lucky, level, slots } of pool.sets) {
+      const items = Object.fromEntries(slots.map(({ category, grade }) =>
+        [category, pool.pool.find((e) => e.category === category && e.grade === grade)!.id]));
+      const draw = { items, lucky, level, kartId: items[3], flyingPetId: items[52] ?? 0 };
+      const v = room({ gameplay, trackId: pool.tracks[0], phase: "loading" });
+      v.channelName = v.race.channelName = pool.channel;
+      v.race.rp = { ruleset: "web-rp-v2", poolRevision: data.version, draws: { p1: draw, p2: copy(draw) } };
+      if (gameplay === "rpItem") v.race.item = { ruleset: "web-item-v1", table: "indi" };
+      const event = { type: "room", room: v };
+      assert.equal(isValidRoomSnapshot(v), true);
+      assert.deepEqual(zo0(event), event);
+      assert.equal(ba(v.race.rp, ["p1", "p2"]), true);
+      assert.equal(To(gameplay, pool.channel, "p3553"), true);
+      assert.equal(To(gameplay, pool.channel, "p3543"), false);
+      assert.equal(To("ordinary", pool.channel, "p3553"), false);
+      const profile = { equipment: equipment(), garage: {} };
+      profile.equipment.itemIds[9] = 999;
+      profile.equipment.itemIds[10] = 1;
+      const temp = Z00(profile, draw);
+      assert.deepEqual(temp.equipment, wI(profile.equipment, draw));
+      assert.equal(temp.garage, undefined);
+      assert.equal(profile.equipment.itemIds[9], 999);
+      for (const id of [3, 8, 9, 10, 11, 21, 52]) assert.equal(temp.equipment.itemIds[id], items[id] ?? 0);
+      assert.equal(temp.equipment.itemIds[7], undefined);
+      const frozen = mI(v.race.rp);
+      assert.equal(t7(frozen, v.race.rp), true);
+      v.race.rp.draws.p1.items[3] = 9999;
+      assert.equal(t7(frozen, v.race.rp), false);
+      assert.equal(zo0(event), undefined);
+      v.race.rp = frozen;
+      for (const mutate of [
+        (r: Fixture) => { delete r.rp.draws.p2; },
+        (r: Fixture) => { r.rp.poolRevision = "b".repeat(64); },
+        (r: Fixture) => { r.rp.draws.p1.level = 999; },
+        (r: Fixture) => { r.trackId = "village_R01"; },
+        (r: Fixture) => { r.item = { ruleset: "web-item-v1", table: "team" }; },
+      ]) {
+        const bad = copy(event);
+        mutate(bad.room.race);
+        assert.equal(zo0(bad), undefined, mutate.toString());
+      }
+    }
+  }
+});
+
+test("tier counters refresh at Beijing opening, midnight, reward and season boundaries", async () => {
+  const { tiers, nextTierChange } = await import("./tier-rules");
+  const hour = 3600000;
+  for (const season of tiers.seasons) {
+    const midnight = season.from + (24 - season.dailyHour) * hour;
+    assert.equal(nextTierChange(season, season.from - 1), season.from);
+    assert.equal(nextTierChange(season, season.from), midnight);
+    assert.equal(nextTierChange(season, midnight), season.from + 24 * hour);
+    assert.equal(nextTierChange(season, season.until - 1), season.until);
+    assert.equal(nextTierChange(season, season.until), season.reward.from);
+    assert.equal(nextTierChange(season, season.reward.from), season.reward.until);
+    assert.equal(nextTierChange(season, season.reward.until), season.period.until);
+    assert.equal(nextTierChange(season, season.period.until), undefined);
+  }
+});
+
+test("tier identity binds a season, eight racers, a matching map and a channel", async () => {
+  const { tiers, tierChannel, tierOpen, tierLabel, tierMapLevel, tierGrade, isTier } = await import("./tier-rules");
+  const { SX } = await import("../generated/formats.js");
+  assert.equal(tierLabel(tierGrade(4000)), "王者");
+  assert.equal(tierLabel(tierGrade(1499)), "黄铜 5");
+  assert.equal(tierLabel(tierGrade(1999)), "黄铜 1");
+  assert.equal(tierLabel(tierGrade(2000)), "白银 5");
+  assert.equal(tierMapLevel(4000), 5);
+  assert.equal(tierMapLevel(1499), 1);
+  for (const season of tiers.seasons) {
+    assert.ok(tierOpen(season, season.from));
+    assert.equal(tierOpen(season, season.from - 1), false);
+    assert.equal(tierOpen(season, season.until), false);
+    assert.equal(tierOpen(season, season.from + 14 * 3600_000), false);
+    const gameplay = season.mode;
+    assert.ok(isTier(gameplay));
+    const frame = { type: "tier-queue", season: season.id, count: 1, mp: 1499, waiting: true, elapsedMs: 0 };
+    assert.deepEqual(zo0(frame), frame);
+    assert.equal(zo0({ ...frame, count: 9 }), undefined);
+    for (const phase of ["open", "loading", "racing", "finished"]) {
+      const v = room({ gameplay, trackId: tiers.games[gameplay].levels[0]![0], phase, players: 8 });
+      v.channelName = tierChannel(gameplay);
+      v.tierSeason = season.id;
+      v.tierAt = season.from;
+      if (v.race) {
+        v.race.channelName = v.channelName;
+        v.race.tierSeason = v.tierSeason;
+        v.race.tierAt = v.tierAt;
+        if (gameplay === "tierItem") v.race.item = { ruleset: "web-item-v1", table: "indi" };
+      }
+      const message = { type: "room", room: v };
+      assert.deepEqual(zo0(message), message);
+      assert.equal(SX(v), gameplay === "tierItem" ? 2 : 1);
+      assert.equal(To("ordinary", v.channelName, "p3553"), false);
+      for (const change of [{ tierAt: 1 }, { tierSeason: 999 }, { trackId: "typo_R01" }, { mode: "team" }]) {
+        assert.equal(zo0({ type: "room", room: { ...v, ...change } }), undefined);
+      }
+      if (v.race) v.race.roster.pop();
+      else v.members.pop();
+      assert.equal(zo0(message), undefined);
+    }
+  }
 });

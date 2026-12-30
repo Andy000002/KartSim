@@ -26,7 +26,7 @@ export interface ItemHudChangers {
 
 /** Screen covers of the special items (ITEM_MODE.md C.4); darkCloud is cloud2Effect_1. */
 export type ItemHudOverlayKind =
-  | "tiger" | "panther" | "delivery" | "dinoClaw" | "honey" | "oil" | "lion" | "darkCloud";
+  | "tiger" | "panther" | "delivery" | "dinoClaw" | "cashPlus" | "honey" | "oil" | "lion" | "darkCloud";
 
 export interface ItemHudOverlay {
   kind: ItemHudOverlayKind;
@@ -45,6 +45,8 @@ export interface ItemHudNotice {
   itemIdx: number;
   /** The other rider(s), already formatted (for example "车手A 等2人"). */
   text: string;
+  /** The other rider is at a phone (ui/phone-mark.ts); with several, the first. */
+  phone?: boolean;
   at: number;
 }
 
@@ -52,6 +54,9 @@ export interface ItemHudNotice {
 export interface ItemHudLogEntry {
   attacker: string;
   victim: string;
+  /** Who of the two is at a phone. */
+  attackerPhone?: boolean;
+  victimPhone?: boolean;
   itemIdx: number;
   /** Blocked (shield, angel, …): drawn with itemInfo_failIcon. */
   failed: boolean;
@@ -103,6 +108,8 @@ export interface ItemHudState {
    * animal<iconId>.png) for a slot holding item 31; undefined keeps item<idx>.png.
    */
   slotIcons?: readonly (number | undefined)[];
+  /** Remaining shots for multi-use items. Other slots have zero. */
+  slotRounds?: readonly number[];
   /** HUD clock time the XUN start item reached slot 0 (12thEngineEffect flash). */
   startItemFlash?: number;
   /** The latest in-race lucci gain (the server's `lucci` event). */

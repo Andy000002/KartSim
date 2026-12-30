@@ -7,12 +7,15 @@ import (
 
 	"kartsim/internal/game/cheat"
 	"kartsim/internal/game/itemmode"
+	"kartsim/internal/shared/competition"
 	"kartsim/internal/shared/rewards"
 )
 
 // room is the authoritative in-memory room (Room.java). Only rules and race
 // settlements leave the node, through the Recorder.
 type room struct {
+	tierSeason      int
+	tierAt          int64
 	id              string
 	name            string
 	password        string
@@ -85,6 +88,10 @@ func (r *room) removeMember(playerID string) {
 	r.members = kept
 }
 
+func (r *room) gaming() bool {
+	return r.phase != "open" || r.away != nil
+}
+
 func (r *room) summary() obj {
 	value := obj{
 		{"roomId", r.id},
@@ -98,7 +105,7 @@ func (r *room) summary() obj {
 		{"resourceVersion", r.resourceVersion},
 		{"count", len(r.members)},
 		{"locked", r.password != ""},
-		{"gaming", r.phase != "open" || r.away != nil},
+		{"gaming", r.gaming()},
 	}
 	if r.trackID != "" {
 		value = append(value, field{"trackId", r.trackID})
@@ -139,6 +146,9 @@ func (r *room) snapshot() obj {
 		members[i] = m.snapshot()
 	}
 	value = append(value, field{"members", members})
+	if r.tierSeason > 0 {
+		value = append(value, field{"tierSeason", r.tierSeason}, field{"tierAt", r.tierAt})
+	}
 	if len(r.chat) > 0 {
 		value = append(value, field{"chat", append([]any(nil), r.chat...)})
 	}
@@ -189,7 +199,10 @@ type member struct {
 	team      int // 0 is Java null (individual mode)
 	equipment json.RawMessage
 	initial   *string
+	device    string // contract.DeviceMobile or ""
 	changing  bool
+	// Pending friend invitations die with this membership. Never part of a snapshot.
+	invites map[string]int64
 }
 
 func (m *member) snapshot() obj {
@@ -208,6 +221,9 @@ func (m *member) snapshot() obj {
 	}
 	if m.initial != nil {
 		value = append(value, field{"initial", *m.initial})
+	}
+	if m.device != "" {
+		value = append(value, field{"device", m.device})
 	}
 	if m.changing {
 		value = append(value, field{"changing", true})
@@ -249,6 +265,9 @@ type giantState struct {
 
 // race is the race of one room, frozen at start.
 type race struct {
+	tierSeason      int
+	tierAt          int64
+	boosts          map[string]int
 	id              string
 	channelName     string
 	gameplay        string
@@ -273,9 +292,12 @@ type race struct {
 	startAt         *int64
 	finishDeadline  *int64
 	raceOverAt      *int64
-	winningTeam     int     // 0 is Java null
+	winningTeam     int // 0 is Java null
+	flag            *flagRace
+	duoScores       *[4]int
 	teamScores      *[2]int // teams 1 and 2; nil is Java null
 	rp              obj
+	seasonDraws     *competition.RPDraws
 	lte             obj
 	giant           obj
 	roadblock       obj
@@ -396,6 +418,9 @@ func (r *race) snapshot() obj {
 		{"startSlots", r.startSlotsObj()},
 		{"loadedIds", append([]string{}, r.loadedIDs...)},
 	}
+	if r.tierSeason > 0 {
+		value = append(value, field{"tierSeason", r.tierSeason}, field{"tierAt", r.tierAt})
+	}
 	if r.randomTeam {
 		value = append(value, field{"randomTeam", true})
 	}
@@ -403,7 +428,7 @@ func (r *race) snapshot() obj {
 		value = append(value, field{"startAt", *r.startAt})
 	}
 	if r.finishDeadline != nil {
-		if r.gameplay != "roadblock" && r.gameplay != "deathmatch" {
+		if r.flag == nil && r.gameplay != "roadblock" && r.gameplay != "deathmatch" {
 			value = append(value, field{"finishWindowMs", 10_000})
 		}
 		value = append(value, field{"finishDeadline", *r.finishDeadline})
@@ -436,6 +461,9 @@ func (r *race) snapshot() obj {
 	if r.winningTeam != 0 {
 		value = append(value, field{"winningTeam", r.winningTeam})
 	}
+	if s := r.duoScores; s != nil {
+		value = append(value, field{"teamScores", obj{{"1", s[0]}, {"2", s[1]}, {"3", s[2]}, {"4", s[3]}}})
+	}
 	if r.teamScores != nil {
 		value = append(value, field{"teamScores", obj{
 			{"1", r.teamScores[0]}, {"2", r.teamScores[1]}}})
@@ -443,7 +471,9 @@ func (r *race) snapshot() obj {
 	if len(r.returnedIDs) > 0 {
 		value = append(value, field{"returnedIds", append([]string{}, r.returnedIDs...)})
 	}
-	if r.rp != nil {
+	if r.seasonDraws != nil {
+		value = append(value, field{"rp", r.seasonDraws})
+	} else if r.rp != nil {
 		value = append(value, field{"rp", r.rp})
 	}
 	if r.lte != nil {
@@ -454,6 +484,9 @@ func (r *race) snapshot() obj {
 	}
 	if r.brave != nil {
 		value = append(value, field{"brave", r.brave})
+	}
+	if r.flag != nil {
+		value = append(value, field{"flag", r.flag})
 	}
 	if r.deathmatch != nil {
 		value = append(value, field{"deathmatch", r.deathmatch.snapshot(r)})

@@ -6,7 +6,9 @@
 
 import { createHash } from "node:crypto";
 import { localizeGeneratedModule } from "./i18n-generated.mjs";
+import { applySeasonModes } from "./season/modes.mjs";
 import { applyBraveCompatibility } from "./brave-compat.mjs";
+import { applyPhoneMark } from "./phone-mark.mjs";
 import { applyDeathmatchCompatibility } from "./deathmatch-compat.mjs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -203,6 +205,21 @@ const raceHudBoostMethodOverrides = new Map([
   ["teamBoostFrame", "  teamBoostFrame(timeMs, ratio) { return teamBoostFrame(this, timeMs, ratio, Ro); }"],
 ]);
 const lobbyListDrawMethodOverrides = new Map([
+  // Escape and page keys are scoped to the lobby. Restore its focus after a
+  // room or the ranked panel releases the keyboard, without scrolling the page.
+  ["show", `show() {
+    this.element.hidden = false;
+    this.render();
+    this.options.root.append(this.element);
+    if (!this.element.inert) this.canvas.focus({ preventScroll: true });
+  }`],
+  // When leaving a room the list is shown while the leave request still owns input.
+  ["setInert", `setInert(inert) {
+    const restore = this.element.inert && !inert && !this.element.hidden;
+    this.element.inert = inert;
+    if (inert) this.buttons.reset();
+    else if (restore && this.enabled) this.canvas.focus({ preventScroll: true });
+  }`],
   ["draw", "  draw(node, parent, room, titleRight) { return drawLobbyListNode(this, node, parent, room, titleRight, lobbyListDrawDependencies); }"],
   ["activate", "  activate(name) { return activateLobbyListEntry(this, name, Zc, $6); }"],
   ["render", "  render() { return renderLobbyList(this, lobbyListRenderDependencies); }"],
@@ -274,14 +291,14 @@ const lobbyDialogMethodOverrides = new Map([
   ["createOrdinary", "  static async createOrdinary(options, channel, nickname, submit) { return createOrdinaryRoomDialog((...args) => b1.createForm(...args), options, channel, nickname, submit, lobbyDialogCategoryDependencies); }"],
   ["createGameplay", "  static async createGameplay(options, gameplay, channel, nickname, submit) { return createGameplayRoomDialog((...args) => b1.createForm(...args), options, gameplay, channel, nickname, submit, lobbyDialogCategoryDependencies); }"],
   ["password", "  static async password(options, submit) { return showLobbyPasswordDialog(() => new b1(), options, submit, lobbyDialogViewDependencies); }"],
-  ["team", "  static async team(options, currentTeam, chooseTeam) { return showLobbyTeamDialog(() => new b1(), options, currentTeam, chooseTeam, lobbyDialogViewDependencies); }"],
+  ["team", "  static async team(options, currentTeam, chooseTeam, choices) { return showLobbyTeamDialog(() => new b1(), options, currentTeam, chooseTeam, lobbyDialogViewDependencies, choices); }"],
   ["createForm", "  static async createForm(options, mode, nickname, submit, channel, gameplay = 'ordinary') { return showLobbyRoomCreationForm(() => new b1(), options, mode, nickname, submit, channel, gameplay, lobbyRoomFormDependencies); }"],
   ["roomSettings", "  static async roomSettings(options, mode, settings, submit) { return showLobbyRoomSettings(() => new b1(), options, mode, settings, submit, lobbyDialogViewDependencies); }"],
   ["setBusy", "  setBusy(value) { return setLobbyDialogBusy(this, value); }"],
   ["dispose", "  dispose() { return disposeLobbyDialog(this); }"],
 ]);
 const multiplayerPresentationFunctionOverrides = new Map([
-  ["Ll0", "async function Ll0(library, roadblock = false, brawl = false) { return loadLobbyRoomTemplate(library, roadblock, roomTemplateDependencies, brawl); }"],
+  ["Ll0", "async function Ll0(library, roadblock = false, brawl = false, duo = false, rotation = false) { return loadLobbyRoomTemplate(library, roadblock, roomTemplateDependencies, brawl, duo, rotation); }"],
   ["Pl0", "function Pl0(root, riderCard, teams = [], difficulty, talkBalloon, roadblock = false) { return buildLobbyRoomTemplate(root, riderCard, teams, difficulty, talkBalloon, roadblock, roomTemplateDependencies); }"],
   ["Fl0", "function Fl0(root, emotions) { return addLobbyEmotionWheel(root, emotions, roomTemplateDependencies); }"],
   ["_F", "function _F(node, width, height) { return rpSceneCameraMatrices(node, width, height, T); }"],
@@ -437,6 +454,15 @@ const cityRaceAssetPatches = [
         Y = u.competition && !z ? zQ(h[O], v) : h[O],`,
     `    const loadRosterEntry = async (F, entry) => { // city: also adds 卡丁城 members later
       const P2 = [];
+      const dispose = () => { P2.splice(0).forEach(release => release()); };
+      try {
+        return await buildRosterEntry(F, entry, P2, dispose);
+      } catch (error) {
+        dispose();
+        throw error;
+      }
+    };
+    const buildRosterEntry = async (F, entry, P2, dispose) => {
       const z = F.playerId === r.playerId,
         Y = u.competition && !z ? zQ(entry, v) : entry,`],
   [`? Z00(h[O], t.rp.draws[F.playerId])`, `? Z00(entry, t.rp.draws[F.playerId])`],
@@ -450,10 +476,10 @@ const cityRaceAssetPatches = [
     `      (P2.push(() => {
         (c0.ordinary?.scene.dispose(), c0.linked?.scene.dispose());
       }),
-        S.push(() => P2.forEach((f2x) => f2x())),
         w(),
+        S.push(dispose),
         L.push({
-          dispose: () => { P2.splice(0).forEach((f2x) => f2x()); }, // city`],
+          dispose,`],
   [`        }));
     }
     if (!n.isGenerationCurrent(A))`,
@@ -472,6 +498,9 @@ const itemWorldVehicleOps = [
 // A40 (multiplayer race assets): pick the item admission from the room itself,
 // because drivingMode is only derived at the end of A40.
 const itemWorldRaceAssetPatches = [
+  // Only the map owner follows this race's cancellation, including LTE.
+  [`const _ = new ul(rd(n, h[0])),`,
+    `const _ = new ul({ ...rd(n, h[0]), mapLoadSignal: s }),`],
   [`: _.loadMultiplayerMap(E.path, E.id)`,
     `: _.loadMultiplayerMap(E.path, E.id, isItemRaceRoom(e) ? "item" : void 0)`],
   [`    (D && S.push(() => D.dispose()), w());`,
@@ -487,12 +516,15 @@ const itemWorldRaceAssetPatches = [
 // 冰河圣诞版 (src/resources/xmas-theme.ts): the local racer's classic
 // dashboard takes the Christmas skin on a Christmas model.
 const xmasRaceAssetPatches = [
+  ["    l = r.classicHud ?? !1,", "    l = r.classicHud ?? !1,\n    xmasHudOption = r.xmasHud === !0, // 设置：冰河赛道使用圣诞节码表与道具栏"],
+  ["      anonymous: c,\n      competition: u.competition,",
+    "      anonymous: c,\n      xmasHud: xmasHudOption && C.data.xmas === !0,\n      competition: u.competition,"],
   [`          !z,
           z && l,
         );`,
     `          !z,
           z && l,
-          C.data.xmas === !0,
+          xmasHudOption && C.data.xmas === !0,
         );`],
 ];
 function applyItemWorldPatches(text, patches) {
@@ -1519,6 +1551,7 @@ const activeRaceMethodOverrides = new Map([
   ["dispose", "  dispose() { return disposeActiveRace(this); }"],
 ]);
 const developmentExports = new Set([
+  "Tl0", // Reuse the complete room avatar renderer for the original battle lobby.
   "ny", // the Ready rider preview, for the 排位计时赛 window (ui/ranking-ready-window.ts)
   "Sw",
   "AL",
@@ -2104,6 +2137,22 @@ const iv = createDriftEffectClass(driftEffectDependencies);`,
     bodies.get("formats").push({ at: node.start,
       text: formatTimeAttackRewardOverrides.get(declarationName) });
     replacedFormatTimeAttackRewards.add(declarationName);
+    continue;
+  }
+  if (["C9", "dM", "ji", "AX"].includes(declarationName)) {
+    assert(node.type === "FunctionDeclaration" && originalSection(node.start) === "formats",
+      `Window frame helper ${declarationName} changed.`);
+    if (declarationName === "C9") {
+      bodies.get("formats").push({ at: node.start,
+        text: "function C9(context, frame, image, rect) { drawWindowFrame(context, frame, image, rect); }" });
+    }
+    continue;
+  }
+  if (declarationName === "m80") {
+    assert(node.type === "FunctionDeclaration" && originalSection(node.start) === "ui",
+      "Garage card painter changed.");
+    bodies.get("ui").push({ at: node.start,
+      text: "function m80(context, sprite, source, rect) { drawAtlasSlice(context, sprite.image, source, rect); }" });
     continue;
   }
   if (formatFontLayoutOverrides.has(declarationName)) {
@@ -4731,6 +4780,7 @@ function renderModule(name) {
   }
   lines.push(...itemModeDrivingImports(name)); // item-mode(driving)
   if (name === "formats") {
+    lines.push('import { drawWindowFrame } from "../ui/window-frame.ts";');
     lines.push('import { isTrackPrs, createPrsRuntime, playPrs, setPrsCycleMode, stopPrs, validatePrs, defaultTrackTransform, applyTrackPrs, sampleTrackPrs } from "../resources/track-prs-animation.ts";');
     lines.push('import { admitMovingObstacle, transformObstaclePoint } from "../resources/moving-obstacle.ts";');
     lines.push('import { extractTrackRoute, itemGameOnly, readTrackSettings, soloTrackMode, trackRuntimeIssues } from "../resources/track-model-admission.ts";');
@@ -4983,6 +5033,7 @@ function renderModule(name) {
     lines.push('import { accumulateVehicleTeamGauge, consumeVehicleTeamGaugeCharge, enqueueVehicleTeamGaugeTarget, updateVehicleTeamGauge, consumeVehicleTeamGaugeFullAnimation, teamGaugeSettledAtMs, convertVehicleTeamBoosterSlots, expireVehicleTeamSlotWindow, vehicleSpeedSlotDisabled, teamSlotWindowStartMs } from "../driving/team-gauge.ts";');
   }
   if (name === "ui") {
+    lines.push('import { drawAtlasSlice } from "../ui/atlas-slice.ts";');
     lines.push('import { createTrackPickerWindowClass } from "../ui/track-picker-window.ts";');
     lines.push('import { loadTrackPickerWindowAssets, loadTrackCard } from "../ui/track-picker-window-assets.ts";');
     lines.push('import { createSettingsWindowClass } from "../ui/settings-window.ts";');
@@ -4990,7 +5041,7 @@ function renderModule(name) {
     lines.push('import { ScrollbarController as b6, scrollbarGeometry as uT, dragScrollPosition as qa0, stepScrollPosition as nf, scrollPosition as qv, pointInRectangle as bc } from "../ui/scrollbar.ts";');
     lines.push('import { GarageLivePanels } from "../ui/garage-live-panels.ts";');
     lines.push('import { garageEquipmentCardKey, normalizedGarageKartPath } from "../ui/garage-live-panel-assets.ts";');
-    lines.push('import { createGarageSelectionViewClass } from "../ui/garage-selection-view.ts";');
+    lines.push('import { createGarageSelectionViewClass, garageWindowResource } from "../ui/garage-selection-view.ts";');
     lines.push('import { TouchPageSwipe as WP } from "../ui/touch-swipe.ts";');
     lines.push('import { CoatingPreviewSession as xa0 } from "../ui/coating-preview.ts";');
     lines.push('import { RandomTrackSession as Tc0 } from "../ui/random-track-session.ts";');
@@ -5384,10 +5435,10 @@ function awardPodiumLoadDependencies() { return {
     lines.push('const settingsWindowAssetDependencies = { parseBml: s2, decodePng: p2, attribute: T, frameState: Ft, buttonStyle: m4, loadAutoImage: ma, registerFont: f5, scrollbarAssets: Hv };');
     lines.push('const settingsWindowDependencies = { loadAssets: library => loadSettingsWindowAssets(library, settingsWindowAssetDependencies), parseBgmChoices: parseOfficialBgmChoices, releaseFont: G1, configureCanvas: p3, pixelRatio: xe, layoutRect: V0, clientRect: E9, captionPosition: an, captionRect: f3, measureText: ve, paintText: m9, paintFrame: C9, keyboardLabel: SP, gamepadLabel: sa0, gamepadButtons: Hg, validGamepadCode: EP, usedGamepadCode: ca0, browserKeyCode: xP, validKeyCode: CP, get tabs() { return Ie; }, versions: Qd, defaultVersion: C4, versionStatus: Ac, speedChoices: Di, fallbackSpeed: wa0, speedChannel: zv, channelText: VP, keyActions: ut, defaultKeyMap: Br, dialogShortcuts: BP, defaultSound: _P };');
     lines.push('const trackPickerAssetDependencies = { parseBml: s2, decodePng: p2, frame: Ft, buttonStyle: m4, scrollbar: Hv, captionOffset: an, loadFont: f5 };');
-    lines.push('const trackPickerWindowDependencies = { loadAssets: (library, groups) => loadTrackPickerWindowAssets(library, groups, trackPickerAssetDependencies), loadTrackCard: (library, path) => loadTrackCard(library, path, { decodePng: p2 }), releaseFont: G1, layoutTree: jc, layoutRect: V0, frameClient: E9, paintFrame: C9, paintText: m9, measureText: ve, configureCanvas: p3, pixelRatio: xe, positionControl: aw, noticeLayout: Wo, paintNotice: qP };');
+    lines.push('const trackPickerWindowDependencies = { loadAssets: (library, groups, showDuel) => loadTrackPickerWindowAssets(library, groups, trackPickerAssetDependencies, showDuel), loadTrackCard: (library, path) => loadTrackCard(library, path, { decodePng: p2 }), releaseFont: G1, layoutTree: jc, layoutRect: V0, frameClient: E9, paintFrame: C9, paintText: m9, measureText: ve, configureCanvas: p3, pixelRatio: xe, positionControl: aw, noticeLayout: Wo, paintNotice: qP };');
     lines.push('const readyViewDependencies = { formatRecord: yT, speedChannel: Ue, defaultVersion: ze };');
     lines.push('const readyButtonDrawingDependencies = { paintFrame: ct, paintText: df, translate: Yn };');
-    lines.push('const readyMissionDependencies = { layout: V0, paintFrame: C9, innerRect: E9, attribute: T, visible: fF, drawImage: fs, translate: Yn, paintText: df, color: bl, image: pf, requireAttribute: Oi, trackCardPanel: wT, paintButtonFrame: ct, buttonStyle: m4, parseBml: s2, loadPreview: (library, kart, character, environment, stageBinding, profile) => ny.load(library, kart, character, environment, stageBinding, profile), loadTexture: file => K5(file) };');
+    lines.push('const readyMissionDependencies = { layout: V0, paintFrame: C9, innerRect: E9, attribute: T, visible: fF, drawImage: fs, translate: Yn, paintText: df, color: bl, image: pf, requireAttribute: Oi, trackCardPanel: wT, paintButtonFrame: ct, buttonStyle: m4, parseBml: s2, loadPreview: (library, kart, character, environment, stageBinding, profile) => ny.load(library, kart, character, environment, stageBinding, profile), loadTexture: file => K5(file), loadCard: async (library, track) => { const [card, { trackIcon, trackDifficulty, trackTitle }] = await Promise.all([loadSelectableTrackCard(library, track.path, { decodePng: p2 }), I80(library, track.id)]); return { trackCard: card, trackIcon, trackDifficulty, trackTitle }; } };');
     lines.push(`class Ma0 extends GarageCanvasCompositor {
   constructor(canvas) {
     super(canvas, {
@@ -5523,7 +5574,7 @@ function awardPodiumLoadDependencies() { return {
     lines.push("const lobbyRoomTimingDependencies = { nowMs: () => performance.now(), requestFrame: callback => requestAnimationFrame(callback), cancelFrame: frameId => cancelAnimationFrame(frameId), toLocalStartAt: Y3 };");
     lines.push("const lobbyRoomLifecycleDependencies = { previewMembers: (room, teams) => DT(room, teams), parseChat: (chat, emotions) => Ng(chat, emotions), get chatBubbleDurationMs() { return Il0; }, nowMs: () => performance.now(), cancelFrame: frameId => cancelAnimationFrame(frameId), get keyboard() { return window; } };");
     lines.push("const lobbyRoomTrackDependencies = { randomTrack: code => X6(code), mode: room => G2(room), uiResource: (library, roots, token) => U1(library, roots, token), decodePng: bytes => p2(bytes), canvas: image => { const canvas = document.createElement('canvas'); canvas.width = image.width; canvas.height = image.height; canvas.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(image.pixels), image.width, image.height), 0, 0); return canvas; }, roadblockTracks: library => Cw(library), theme: metadata => wa(metadata) };");
-    lines.push("const lobbyRoomConstructionDependencies = { mode: room => G2(room), loadRoleTeams: library => fa(library), loadEmotions: library => cP(library), loadCountdown: library => dy.load(library), loadDefinition: (library, roadblock, brawl) => Ll0(library, roadblock, brawl), withEmotions: (definition, emotions) => addLobbyRandomTeamToggle(Fl0(definition, emotions), roomTemplateDependencies), loadView: options => te.load(options), drawBackdrop: (context, area) => drawLobbyRoomBackdrop(context, area), attachTopBar: (element, mount) => attachLobbyRoomTopBar(element, mount), loadTrackChangeNotice: (...args) => fy.load(...args), createPreviews: (library, render, onError, emotions, audioContext) => new Tl0(library, render, onError, emotions, audioContext) };");
+    lines.push("const lobbyRoomConstructionDependencies = { mode: room => G2(room), loadRoleTeams: library => fa(library), loadEmotions: library => cP(library), loadCountdown: library => dy.load(library), loadDefinition: (library, roadblock, brawl, duo, rotation) => Ll0(library, roadblock, brawl, duo, rotation), withEmotions: (definition, emotions) => addLobbyRandomTeamToggle(Fl0(definition, emotions), roomTemplateDependencies), loadView: options => te.load(options), drawBackdrop: (context, area) => drawLobbyRoomBackdrop(context, area), attachTopBar: (element, mount) => attachLobbyRoomTopBar(element, mount), loadTrackChangeNotice: (...args) => fy.load(...args), createPreviews: (library, render, onError, emotions, audioContext) => new Tl0(library, render, onError, emotions, audioContext) };");
     lines.push("const lobbyRoomStateDependencies = { nodeName: node => T(node, 'name'), slots: (room, playerId) => FT(room, playerId), roadblockRunner: room => TF(room), gameplayMode: room => G2(room), decodeChat: (text, emotions) => Ng(text, emotions), wrapBubble: text => kl0(text), drawBubbleLine: (canvas, line, rect, options) => m9(canvas, line, rect, options), nowMs: () => performance.now(), get roadblockDefaults() { return tt; }, get rpChannelNames() { return lw; }, get colors() { return { redTeam: Rl0, blueTeam: Bl0, ownChat: _l0, otherChat: Gl0 }; } };");
     lines.push("const lobbyRoomControllerServices = { construction: lobbyRoomConstructionDependencies, lifecycle: lobbyRoomLifecycleDependencies, timing: lobbyRoomTimingDependencies, track: lobbyRoomTrackDependencies, state: lobbyRoomStateDependencies, documentBody: () => document.body };");
     lines.push("const raceLoadingScreenAssets = { imageBytes: (library, roots, name) => U1(library, roots, name).bytes(), decodeImage: bytes => p2(bytes) };");
@@ -5614,6 +5665,7 @@ function awardPodiumLoadDependencies() { return {
   createRoom: (options, gameplay, channel, nickname, submit) =>
     gameplay === "ordinary" ? b1.createOrdinary(options, channel, nickname, submit)
       : b1.createGameplay(options, gameplay, channel, nickname, submit),
+  duoTeam: (options, current, submit, choices) => b1.team(options, current, submit, choices),
   passwordDialog: (host, submit) => host.openDialog(() => b1.password(host.dialogOptions(), submit)),
   kickVote: (options, status, vote) => showKickVoteWindow(options, status, vote),
   confirmAction: (options, heading, body, accept) => b1.confirm(options, heading, body, accept),
@@ -5893,9 +5945,26 @@ async function writeIfChanged(filename, contents) {
   contents = localizeGeneratedModule(filename, contents);
   contents = applyBraveCompatibility(filename, contents);
   contents = applyDeathmatchCompatibility(filename, contents);
+  contents = applySeasonModes(filename, contents);
+  if (filename === "vehicle.js") {
+    contents = contents.replace('r.sourceName === "character_.rho" && r.name === "costumeSet.bml"',
+      '["character_.rho", "season_costumes.rho"].includes(r.sourceName) && r.name === "costumeSet.bml"');
+  }
+  if (filename === "world.js" && !contents.includes("xmasHud: !1,")) {
+    contents = contents.replace(/^( +)classicHud: !1,$/gm, "$&\n$1xmasHud: !1,")
+      .replace('    "classicHud",', '    "classicHud",\n    "xmasHud",');
+  }
+  if (filename === "library.js") {
+    contents = applyPhoneMark(contents);
+    contents = contents.replace("经典仪表包未安装或读取失败，请关闭此设置后重试。",
+      "经典仪表包未安装或读取失败，请在设置里关闭经典码表与圣诞节码表后重试。");
+  }
   if (filename === "ui.js") {
+    const garageWindow = 'r(`${In}/myGarageDialog@zz.bml`, G3)';
+    assert(contents.includes(garageWindow), "Garage window loader changed");
+    contents = contents.replace(garageWindow, "garageWindowResource(n).bytes().then(s2)");
     contents = contents.replace("loadTrackPickerWindowAssets, loadTrackCard }",
-      "loadTrackPickerWindowAssets, loadTrackCard, loadSelectableTrackCard }")
+      "loadTrackPickerWindowAssets, loadTrackCard, loadSelectableTrackCard, trackPickerImageOwner }")
       .replace("K5(O80(n, e))", "loadSelectableTrackCard(n, e, { decodePng: p2 })")
       .replace("loadTrackCard: (library, path) => loadTrackCard(library, path,",
         "loadTrackCard: (library, path) => loadSelectableTrackCard(library, path,");
@@ -6062,6 +6131,10 @@ const brawlPatches = new Map([
       '      return Object.freeze({ [Pn]: !0, modeId: n, kind: "brawl", team: !1 });\n'],
   ]],
   ["vehicle", [
+    // The exhaust places its smoke with the kart root alone (getWorldQuaternion
+    // updates it); the release walked the kart's 4,000 nodes for every puff.
+    ['    (this.kartObject.updateMatrixWorld(!0),\n      this.kartObject.getWorldQuaternion(this.kartQuaternion));',
+      '    this.kartObject.getWorldQuaternion(this.kartQuaternion); // race-fps'],
     // w40: up to 50 racers and start slots, and the frozen race.brawl.
     ['    (iL(e),\n    G2(n) === "lte" &&',
       '    (iL(e, roomSlotCount(G2(n))), // brawl(lobby)\n    G2(n) === "lte" &&'],
@@ -6099,6 +6172,15 @@ function applyBrawlPatches(name, source) {
 }
 // ---- end brawl(lobby) -----------------------------------------------------
 
+// Register the imported theme in texture lookup, READY and saved favourites.
+const pandaThemePatches = new Map([
+  ["formats", ['    "fengshen",', '    "fengshen",\n    "panda",']],
+  ["library", ['  "fengshen",', '  "fengshen",\n  "panda",']],
+  ["world", ["    fengshen: 35,", "    fengshen: 35,\n    panda: 36,"]],
+  ["ui", ['et(n, `dialog2_/selectTrackEx/${i}_1.png`, "dialog2_selectTrackEx.rho")',
+    'et(n, `dialog2_/selectTrackEx/${i}_1.png`, trackPickerImageOwner(`${i}_1`))']],
+]);
+
 const generated = [];
 function addLegacyTachometerLayout(source) {
   const before = "  const r = s2(await i[0].bytes()),\n    s = new Set(),";
@@ -6133,6 +6215,12 @@ for (const name of order) {
   if (name === "world") text = addHouseShellState(text);
   text = applyItemLobbyPatches(name, text); // item-mode(lobby)
   text = applyBrawlPatches(name, text); // brawl(lobby)
+  if (pandaThemePatches.has(name)) {
+    const [before, after] = pandaThemePatches.get(name);
+    assert(text.includes(before) && text.indexOf(before) === text.lastIndexOf(before),
+      `Panda theme patch target in ${name}.js is missing or ambiguous.`);
+    text = text.replace(before, () => after);
+  }
   const filename = `${name}.js`;
   text = await writeIfChanged(filename, text);
   generated.push({

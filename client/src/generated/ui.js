@@ -1,18 +1,20 @@
-import { translateItemName } from "../i18n/item-names.ts";
-import { trackDisplayTitle } from "../resources/track-names.ts";
+import { characterArchive } from "../resources/character-archive.ts";
 import { resourceText } from "../i18n/locale.ts";
+import { trackDisplayTitle } from "../resources/track-names.ts";
+import { translateItemName } from "../i18n/item-names.ts";
 // Generated from the verified KartSim v39.11 release bundle.
 // Rebuild with: node tools/generate-modules.mjs
 // Stable minified names are retained for behavioral parity.
 
+import { drawAtlasSlice } from "../ui/atlas-slice.ts";
 import { createTrackPickerWindowClass } from "../ui/track-picker-window.ts";
-import { loadTrackPickerWindowAssets, loadTrackCard, loadSelectableTrackCard } from "../ui/track-picker-window-assets.ts";
+import { loadTrackPickerWindowAssets, loadTrackCard, loadSelectableTrackCard, trackPickerImageOwner } from "../ui/track-picker-window-assets.ts";
 import { createSettingsWindowClass } from "../ui/settings-window.ts";
 import { loadSettingsWindowAssets, parseOfficialBgmChoices } from "../ui/settings-window-assets.ts";
 import { ScrollbarController as b6, scrollbarGeometry as uT, dragScrollPosition as qa0, stepScrollPosition as nf, scrollPosition as qv, pointInRectangle as bc } from "../ui/scrollbar.ts";
 import { GarageLivePanels } from "../ui/garage-live-panels.ts";
 import { garageEquipmentCardKey, normalizedGarageKartPath } from "../ui/garage-live-panel-assets.ts";
-import { createGarageSelectionViewClass } from "../ui/garage-selection-view.ts";
+import { createGarageSelectionViewClass, garageWindowResource } from "../ui/garage-selection-view.ts";
 import { TouchPageSwipe as WP } from "../ui/touch-swipe.ts";
 import { CoatingPreviewSession as xa0 } from "../ui/coating-preview.ts";
 import { RandomTrackSession as Tc0 } from "../ui/random-track-session.ts";
@@ -62,10 +64,10 @@ const settingsInteractionDependencies = { get tabs() { return Ie; }, versions: Q
 const settingsWindowAssetDependencies = { parseBml: s2, decodePng: p2, attribute: T, frameState: Ft, buttonStyle: m4, loadAutoImage: ma, registerFont: f5, scrollbarAssets: Hv };
 const settingsWindowDependencies = { loadAssets: library => loadSettingsWindowAssets(library, settingsWindowAssetDependencies), parseBgmChoices: parseOfficialBgmChoices, releaseFont: G1, configureCanvas: p3, pixelRatio: xe, layoutRect: V0, clientRect: E9, captionPosition: an, captionRect: f3, measureText: ve, paintText: m9, paintFrame: C9, keyboardLabel: SP, gamepadLabel: sa0, gamepadButtons: Hg, validGamepadCode: EP, usedGamepadCode: ca0, browserKeyCode: xP, validKeyCode: CP, get tabs() { return Ie; }, versions: Qd, defaultVersion: C4, versionStatus: Ac, speedChoices: Di, fallbackSpeed: wa0, speedChannel: zv, channelText: VP, keyActions: ut, defaultKeyMap: Br, dialogShortcuts: BP, defaultSound: _P };
 const trackPickerAssetDependencies = { parseBml: s2, decodePng: p2, frame: Ft, buttonStyle: m4, scrollbar: Hv, captionOffset: an, loadFont: f5 };
-const trackPickerWindowDependencies = { loadAssets: (library, groups) => loadTrackPickerWindowAssets(library, groups, trackPickerAssetDependencies), loadTrackCard: (library, path) => loadSelectableTrackCard(library, path, { decodePng: p2 }), releaseFont: G1, layoutTree: jc, layoutRect: V0, frameClient: E9, paintFrame: C9, paintText: m9, measureText: ve, configureCanvas: p3, pixelRatio: xe, positionControl: aw, noticeLayout: Wo, paintNotice: qP };
+const trackPickerWindowDependencies = { loadAssets: (library, groups, showDuel) => loadTrackPickerWindowAssets(library, groups, trackPickerAssetDependencies, showDuel), loadTrackCard: (library, path) => loadSelectableTrackCard(library, path, { decodePng: p2 }), releaseFont: G1, layoutTree: jc, layoutRect: V0, frameClient: E9, paintFrame: C9, paintText: m9, measureText: ve, configureCanvas: p3, pixelRatio: xe, positionControl: aw, noticeLayout: Wo, paintNotice: qP };
 const readyViewDependencies = { formatRecord: yT, speedChannel: Ue, defaultVersion: ze };
 const readyButtonDrawingDependencies = { paintFrame: ct, paintText: df, translate: Yn };
-const readyMissionDependencies = { layout: V0, paintFrame: C9, innerRect: E9, attribute: T, visible: fF, drawImage: fs, translate: Yn, paintText: df, color: bl, image: pf, requireAttribute: Oi, trackCardPanel: wT, paintButtonFrame: ct, buttonStyle: m4, parseBml: s2, loadPreview: (library, kart, character, environment, stageBinding, profile) => ny.load(library, kart, character, environment, stageBinding, profile), loadTexture: file => K5(file) };
+const readyMissionDependencies = { layout: V0, paintFrame: C9, innerRect: E9, attribute: T, visible: fF, drawImage: fs, translate: Yn, paintText: df, color: bl, image: pf, requireAttribute: Oi, trackCardPanel: wT, paintButtonFrame: ct, buttonStyle: m4, parseBml: s2, loadPreview: (library, kart, character, environment, stageBinding, profile) => ny.load(library, kart, character, environment, stageBinding, profile), loadTexture: file => K5(file), loadCard: async (library, track) => { const [card, { trackIcon, trackDifficulty, trackTitle }] = await Promise.all([loadSelectableTrackCard(library, track.path, { decodePng: p2 }), I80(library, track.id)]); return { trackCard: card, trackIcon, trackDifficulty, trackTitle }; } };
 class Ma0 extends GarageCanvasCompositor {
   constructor(canvas) {
     super(canvas, {
@@ -1298,13 +1300,7 @@ function iF(n) {
 async function Ho(n, e, t, i, r, s = !1, o = 0, a, c = !1, l = !1) {
   const u = n.get(e.path);
   if (!u?.containerId) throw new Error(`${e.path} 缺少人物容器身份。`);
-  const h = n.files.filter((L) => L.containerId === u.containerId),
-    d = (L) => {
-      const k = (L.canonicalPath ?? L.virtualPath).replaceAll("\\", "/"),
-        D = k.toLowerCase().lastIndexOf("/costume/");
-      return D >= 0 ? k.slice(D + 1) : k.slice(k.lastIndexOf("/") + 1);
-    },
-    f = new Map(h.map((L) => [d(L).toLowerCase(), L])),
+  const f = await characterArchive(n.files, u),
     p = await pk(n, e.internalId, e.uniform ?? "1", e.path),
     v = CR([...f.keys()], p),
     w = (L) => {
@@ -1473,7 +1469,7 @@ async function d80(n) {
     i = R1(n, Ja0, Za0),
     r = (D0, E0) => R1(n, D0, E0).bytes().then(s2),
     [s, o, a, c, l, u, h] = await Promise.all([
-      r(`${In}/myGarageDialog@zz.bml`, G3),
+      garageWindowResource(n).bytes().then(s2),
       r(`${R3}/garageCard@cn.bml`, B3),
       r(`${In}/tabTemplate.bml`, G3),
       r(`${In}/subTabTemplate.bml`, G3),
@@ -1720,19 +1716,7 @@ function uf(n, e, t) {
   n.drawImage(e.image, t.x, t.y, t.width, t.height);
 }
 
-function m80(n, e, t, i) {
-  n.drawImage(
-    e.image,
-    t.x,
-    t.y,
-    t.width,
-    t.height,
-    i.x,
-    i.y,
-    i.width,
-    i.height,
-  );
-}
+function m80(context, sprite, source, rect) { drawAtlasSlice(context, sprite.image, source, rect); }
 
 function kn(n, e, t, i, r, s, o = "label") {
   m9(n, e, t, {
@@ -2166,7 +2150,7 @@ async function I80(n, e) {
     [o, a, c, l] = await Promise.all([
       et(n, `${r}/trackDifficulty.bml`, s).bytes().then(s2),
       K5(
-        et(n, `dialog2_/selectTrackEx/${i}_1.png`, "dialog2_selectTrackEx.rho"),
+        et(n, `dialog2_/selectTrackEx/${i}_1.png`, trackPickerImageOwner(`${i}_1`)),
       ),
       K5(et(n, `${r}/난이도text@cn.png`, s)),
       K5(et(n, `${r}/난이도원.png`, s)),

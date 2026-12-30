@@ -12,7 +12,15 @@ const Empty = -1
 
 // held is one held item and its slot icon override (the special booster's
 // item/slot/animal<icon>.png; 0 for the item's own icon).
-type held struct{ idx, icon int }
+type held struct{ idx, icon, rounds int }
+
+func newHeld(idx, icon int) held {
+	rounds := 1
+	if idx == Rocket5 {
+		rounds = 5
+	}
+	return held{idx, icon, rounds}
+}
 
 // Slots is a racer's item slots: held items are packed from slot 0 (the one
 // Ctrl uses), so a new item goes into the first empty slot and using slot 0
@@ -62,7 +70,7 @@ func (s *Slots) AddIcon(idx, icon int) bool {
 	if s.Full() {
 		return false
 	}
-	s.held = append(s.held, held{idx, icon})
+	s.held = append(s.held, newHeld(idx, icon))
 	return true
 }
 
@@ -72,16 +80,20 @@ func (s *Slots) ReplaceFirst(idx, icon int) bool {
 	if len(s.held) == 0 {
 		return false
 	}
-	s.held[0] = held{idx, icon}
+	s.held[0] = newHeld(idx, icon)
 	return true
 }
 
-// TakeFirst removes the item in slot 0 and shifts the others forward.
+// TakeFirst consumes one shot. Only the last shot frees the slot.
 func (s *Slots) TakeFirst() (int, bool) {
 	if len(s.held) == 0 {
 		return 0, false
 	}
 	idx := s.held[0].idx
+	if s.held[0].rounds > 1 {
+		s.held[0].rounds--
+		return idx, true
+	}
 	s.held = append(s.held[:0], s.held[1:]...)
 	return idx, true
 }
@@ -105,6 +117,22 @@ func (s *Slots) Values() []int {
 		}
 	}
 	return values
+}
+
+// Rounds returns the remaining shots of multi-use items in slot order.
+// Single-use items and empty slots are zero. Ordinary hands need no extra field.
+func (s *Slots) Rounds() []int {
+	var rounds []int
+	for i, item := range s.held {
+		if item.idx != Rocket5 {
+			continue
+		}
+		if rounds == nil {
+			rounds = make([]int, s.Capacity())
+		}
+		rounds[i] = item.rounds
+	}
+	return rounds
 }
 
 // Icons returns one slot icon override per slot (0: the item's own icon),

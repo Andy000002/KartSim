@@ -5,6 +5,8 @@ import type { ReadyOptions, ReadySelection } from "./ready-flow";
 import { garageStuffSupport } from "./garage-stuff";
 import { tellPlayer } from "../ui/game-popups";
 
+export type GarageDestination = "parts" | "level" | "disassemble" | "disassembleParts";
+
 interface GarageChoice {
   kart: { path: string; itemId: number; systemKey: string; title: string };
   character: { path: string; itemId: number };
@@ -63,6 +65,7 @@ export interface ReadyGarageController {
   activeTimeAttackReady?: ReadyView;
   activeTaskbar?: unknown;
   activeGarage?: GarageView;
+  afterContestGarage?: () => void;
   activeWindowNotice?: Notice;
   readyModalBusy(): boolean;
   closeMultiplayer(openReady?: boolean, restoreReady?: boolean): void;
@@ -139,7 +142,7 @@ export async function openReadyGarage(controller: ReadyGarageController,
         close();
         host.selectReadyGarage(selection, options, choice);
       },
-      onCancel: close,
+      onCancel: () => {close(); resumeContest(controller);},
       onFavoriteChange: (items: unknown) => controller.changeFavoriteItems(items),
       onHover: () => host.getInterfaceAudio()?.playHover(),
       onActivate: () => host.getInterfaceAudio()?.playClick(),
@@ -153,6 +156,12 @@ export async function openReadyGarage(controller: ReadyGarageController,
     controller.showGarageError(error);
     if (host.shell.modal === "garage") host.shell.closeModal("garage");
   }
+}
+
+function resumeContest(controller: ReadyGarageController) {
+  const next=controller.afterContestGarage;
+  controller.afterContestGarage=undefined;
+  if (!controller.disposed) next?.();
 }
 
 /** Commit a classic garage choice only after Ready successfully reloads. */
@@ -180,6 +189,7 @@ export async function selectReadyGarage(controller: ReadyGarageController,
     host.setVehicleTitle(previousTitle);
     host.setReadyOptions(previousOptions);
     controller.showGarageError(error);
+    resumeContest(controller);
     return;
   }
   host.setProfile(profile);
@@ -188,12 +198,13 @@ export async function selectReadyGarage(controller: ReadyGarageController,
   } catch (error) {
     tellPlayer(host.hud, tr("本次装备选择未保存：{0}", { "0": String(error) }));
   }
+  resumeContest(controller);
 }
 
 /** Open the full-screen garage, leaving a multiplayer room first if needed. */
 export async function openReadyGarageX(controller: ReadyGarageController,
   selection: ReadySelection, options: ReadyOptions,
-  deps: ReadyGarageDependencies): Promise<void> {
+  deps: ReadyGarageDependencies, initial?: GarageDestination): Promise<void> {
   const lobby = controller.multiplayer;
   const restoreReady = () => {
     if (lobby) void controller.enterTimeAttackReady().catch(
@@ -235,7 +246,24 @@ export async function openReadyGarageX(controller: ReadyGarageController,
   const ready = controller.activeTimeAttackReady;
   ready?.freeze();
   try {
+    const lifetime = new AbortController();
+    let busy = false;
+    const openDisassemble = async (parts = false) => {
+      if (busy || lifetime.signal.aborted) return;
+      busy = true;
+      try {
+        const { disassemble } = await import("../season/garage");
+        await disassemble({ root: host.root, library: library as unknown as import("../ui/bml-kit").BmlLibrary,
+          view: view as unknown as import("../season/garage").Garage, signal: lifetime.signal, parts,
+          currentKart: () => host.getSelection()?.vehicleItemId,
+          play: () => host.getInterfaceAudio()?.playClick() });
+      } catch (error) {
+        if (!lifetime.signal.aborted) controller.showGarageError(error);
+      } finally { busy = false; }
+    };
     const view = await deps.loadGarageX({
+      onDisassemble: () => void openDisassemble(),
+      onGarageDispose: () => lifetime.abort(),
       library, taskbar: controller.activeTaskbar, environment,
       catalog: garageViewCatalog(await library.timeAttackGarageCatalog(),
         selectionKeep(selection)), root: host.root,
@@ -260,6 +288,10 @@ export async function openReadyGarageX(controller: ReadyGarageController,
     controller.activeGarage = view;
     view.show();
     host.getBgm()?.playGarage();
+    if (initial === "disassemble" || initial === "disassembleParts")
+      void openDisassemble(initial === "disassembleParts");
+    else if (initial)
+      (view as unknown as import("../season/garage").Garage).selectPage(initial);
   } catch (error) {
     ready?.unfreeze();
     controller.showGarageError(error);

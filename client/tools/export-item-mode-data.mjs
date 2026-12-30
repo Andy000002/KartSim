@@ -28,7 +28,7 @@
 //   item/slot/transformByKart, fired2Gain, firing2Gain, animalBooster (.bml + @cn)
 //                                         per-kart tables, base file overlaid by @cn rows
 //   item/slot/transform@zz.bml            track level / reverse transforms (track@zz level)
-//   item/<folder>/item.bml                the 49 special items' variant states
+//   item/<folder>/item.bml                the special items' variant states
 //   etc_/itemTable.kml + etc_/itemTable@cn.xml   equipment passives
 //   zeta_/cn/enchant/enchantCatalog.xml   what each passive key covers
 //   zeta_/cn/engine/exceedTypeChange.xml, kart_/<folder>/param@cn.xml   迅 item karts
@@ -127,7 +127,15 @@ for (const [name, idx] of [...idxByName].sort((a, b) => a[1] - b[1])) {
 tables.indiChanger = probabilityTable(await parseBmlAt(SOURCES.indiChanger), SOURCES.indiChanger, problem);
 tables.teamChanger = probabilityTable(await parseBmlAt(SOURCES.teamChanger), SOURCES.teamChanger, problem);
 const descriptions = descriptionKeys(await parseXmlAt(SOURCES.descriptions));
-for (const special of SPECIAL_ITEMS) {
+const rotationItems = [
+  { name: "teamBooster", idx: 14 },
+  { name: "rocket5", idx: 15, folder: "rocket", base: 0 },
+  { name: "ghost", idx: 16, folder: "ghost", base: 0 },
+  { name: "rollingBomb", idx: 19, folder: "rollingBomb", base: 0 },
+  { name: "rollingCokeBomb", idx: 22, folder: "rollingCokeBomb", base: 0 },
+  { name: "rollingInfectedBomb", idx: 29, folder: "rollingInfectedBomb", base: 0 },
+];
+for (const special of [...SPECIAL_ITEMS, ...rotationItems]) {
   if (idxByName.has(special.name) || items.some(item => item.idx === special.idx)) {
     problem(`special item ${special.name} (${special.idx}) is a table item`);
     continue;
@@ -144,7 +152,7 @@ for (const special of SPECIAL_ITEMS) {
     base: special.base || undefined, states: bases[special.base] });
 }
 items.sort((a, b) => a.idx - b.idx);
-const index = itemIndex([...idxByName].map(([name, idx]) => ({ name, idx })));
+const index = itemIndex(items, []);
 for (const kind of ["indiChanger", "teamChanger"]) {
   const race = tables[kind === "indiChanger" ? "indi" : "team"].items;
   for (const row of tables[kind].items) {
@@ -245,8 +253,9 @@ const tracks = trackRows(choices, { cubes, onlyItem }, problem);
 // transform@zz keys on the track level: track@zz <track level> or <track_rvs level>.
 const levels = trackLevels(await parseBmlAt(SOURCES.tracks));
 for (const track of tracks) {
+  // Standalone scenario courses can have boxes without a track@zz level.
   const imported = taiwanTrack(track.id);
-  track.level = imported?.sourceMetadata?.level === undefined ? levels.get(track.id)
+  track.level = imported?.sourceMetadata?.level === undefined ? (levels.get(track.id) ?? 0)
     : Number(imported.sourceMetadata.level);
   if (!Number.isSafeInteger(track.level) || track.level < 0) problem(`track ${track.id}: level ${track.level}`);
 }
@@ -264,11 +273,11 @@ const document = formatDocument({
   generatedFrom: `client/tools/export-item-mode-data.mjs over mirror/${manifest.version} revision ` +
     `${manifest.revision}: weights from ${SOURCES.indi} (indi) and ${SOURCES.team} (team), caps from ` +
     `${SOURCES.restriction}, base-0 state lifetimes (ms) from item/<folder>/item.bml, item tracks: the ` +
-    `client's itemTrackCatalog (${SOURCES.catalog}: ${SOURCES.tracks} gameType="item" rows, isOnlyItemTrack ` +
-    `kept, with ${SOURCES.locale} rules; a reverse track needs its track_rvs row; plus verified Korea ` +
-    `imports and original levels from taiwan-tracks.json), each with item cubes in ` +
+    `client's itemTrackCatalog (${SOURCES.catalog}: regular item courses and manually selectable ` +
+    `courses with item boxes, including reverse variants, plus verified Korea imports and original levels ` +
+    `from taiwan-tracks.json), each with item cubes in ` +
     `its model; random pools: the client's itemRandomTrackGroups (${SOURCES.random}); defaultTrack is the ` +
-    "first hot1 track, each track with its track@zz level. Phase 3: changer tables from " +
+    "first hot1 track, each track with its track@zz level (0 when absent). Phase 3: changer tables from " +
     `${SOURCES.indiChanger} and ${SOURCES.teamChanger}; special items (idx, folder, variant base) with that ` +
     "variant's state lifetimes; kartTables: item/slot/transformByKart, fired2Gain, firing2Gain and animalBooster, " +
     "base file overlaid by @cn rows (bossOnly, flag-race and cancelled rows dropped); trackTransforms from " +

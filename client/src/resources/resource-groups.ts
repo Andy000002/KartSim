@@ -54,7 +54,7 @@ export const THEME_TITLES: Readonly<Record<string, string>> = {
   castle: "大城堡", nymph: "精灵", mechanic: "机械", wkc: "WKC", brodi: "未来工厂", park: "跑跑游乐场",
   beach: "滨海大道", steam: "1920", jurassic: "侏罗纪", world: "环游世界", nemo: "像素世界", sword: "刀剑",
   god: "神之国度", abyss: "深渊之都", camelot: "亚瑟传说", olympos: "奥林匹斯", mabi: "洛奇", maple: "冒险岛",
-  fengshen: "封神传说", transFormer: "变形金刚", xyy: "喜羊羊", korea: "韩国", tw: "台服补充地图",
+  fengshen: "封神传说", transFormer: "变形金刚", xyy: "喜羊羊", korea: "韩国", panda: "熊猫", tw: "台服补充地图",
 };
 
 /**
@@ -67,7 +67,7 @@ const RULES: Rule[] = [
     id: "home", title: "首页（基础资源）", required: true,
     description: "启动与首页必需：界面、字体、首页场景、主菜单音乐、道具与赛道目录、任务与资源下载窗口",
     // zeta_cn_stage (国服界面) and theme_tomb (the home scene's backdrop) are read on every start.
-    names: ["aaa", "locale_ui", "stage_common", "stage_mainMenu", "stage_timeAttackReady", "stage_logo", "track_common",
+    names: ["aaa", "locale_ui", "client_update", "season_catalog", "season_home", "season_intro", "season_room", "stage_common", "stage_mainMenu", "stage_timeAttackReady", "stage_logo", "track_common",
       "theme_common", "theme_village", "theme_tomb", "zeta_cn_stage", "sound_bgm_main", "sound_bgm_village",
       "sound_fx_interface", "sound_fx_etc", "character_common", "myRoom", "dialog2_timeAttackCompetitive",
       "dialog2_personalShop", "dialog2_customMessageBox", "dialog2_progressDialog", "dialog2_questInfo2",
@@ -78,11 +78,11 @@ const RULES: Rule[] = [
   {
     id: "race", title: "比赛通用",
     description: "所有比赛都会用到：道具、特效、引擎与路面音效、赛道广告牌、仪表盘与比赛界面",
-    names: ["effect", "item", "boss", "sound_fx_item", "sound_fx_kart", "sound_fx_road", "sound_fx_surround",
+    names: ["season_style", "stage_timeAttackCompetitiveReady", "stage_battleReady", "effect", "item", "boss", "sound_fx_item", "sound_fx_kart", "sound_fx_road", "sound_fx_surround",
       "sound_fx_battle", "sound_fx_boss", "sound_fx_charger", "stage_speedIndiGame", "stage_speedTeamGame",
       "stage_itemIndiGame", "stage_itemTeamGame", "stage_gameFinalIndi", "stage_gameFinalTeam", "stage_timeAttack",
       "stage_gameReady", "stage_replay", "stage_replayReady", "dialog2_selectTrackEx", "dialog2_selectTrackSmall",
-      "dialog2_timeAttack", "zeta_cn_ppl"],
+      "dialog2_selectTrackEx_panda", "track_cards", "dialog2_timeAttack", "zeta_cn_ppl"],
   },
   {
     id: "city", title: "卡丁城", description: "开放世界城市：城市模型、贴图与小地图",
@@ -95,7 +95,7 @@ const RULES: Rule[] = [
   },
   {
     id: "characters", title: "角色", description: "全部角色模型与角色语音（比赛、房间与表情）",
-    patterns: [/^character_(?!common$)/, /^sound_character$/],
+    names: ["season_costumes"], patterns: [/^character_(?!common$)/, /^sound_character$/],
   },
   {
     id: "pets", title: "宠物与飞行宠物", description: "宠物、飞行宠物的模型与音效",
@@ -103,11 +103,11 @@ const RULES: Rule[] = [
   },
   {
     id: "myroom", title: "小屋", description: "小屋场景、拜访与图鉴、探险队界面",
-    names: ["myRoom", "stage_myRoom", "dialog2_findRider", "dialog2_passwordBox", "dialog2_newCareer", "dialog"],
+    names: ["season_room", "myRoom", "stage_myRoom", "dialog2_findRider", "dialog2_passwordBox", "dialog2_newCareer", "dialog"],
   },
   {
     id: "shop", title: "商城与饰品", description: "商城界面与全部饰品（头饰、眼镜、气球、光环等）的模型和图标",
-    names: ["stuff", "stage_mqShop", "stage_shop", "stage_timeShop", "stage_cashInventory", "stage_giftBox",
+    names: ["season_style", "stuff", "stage_mqShop", "stage_shop", "stage_timeShop", "stage_cashInventory", "stage_giftBox",
       "dialog2_buyItem", "dialog2_buyAll", "dialog2_giveGift", "dialog2_giveGiftConfirm", "dialog2_giveGiftDupl",
       "dialog2_itemExpired", "stuff2_slotBG", "stuff2_plate", "stuff2_ethisItem", "stuff2_"],
   },
@@ -119,14 +119,16 @@ const RULES: Rule[] = [
   },
   {
     id: "multiplayer", title: "多人游戏", description: "多人大厅、房间、结算与聊天界面",
-    names: ["stage_mqReady", "stage_globalChatSystem", "stage_messengerSystem", "dialog2_createRoom",
+    names: ["stage_mqReady", "stage_flagIndiGame", "stage_flagTeamGame", "dialog", "stage_globalChatSystem", "stage_messengerSystem", "dialog2_createRoom",
       "dialog2_createRoomEx", "dialog2_changeTeam", "dialog2_quickMatchDialog", "dialog2_confirmReadyStageOut",
       "dialog2_messenger", "dialog2_userInfo", "dialog2_questInfo2", "dialog2_noticer", "stage_rewardBox"],
-    patterns: [/^stage_mq/],
+    patterns: [/^stage_mq/, /^dialog2_tierMatching/],
   },
   {
     id: "story", title: "剧情与驾照", description: "剧情模式的场景与对白、驾照考试界面",
     names: ["stage_scene", "stage_scenarioReady", "stage_scenarioSelect", "zeta_cn_scenario", "sound_fx_scene",
+      "scenario_panda", "character_wei", "character_shao", "character_meibao", "character_paobao",
+      "stage_snCheckPoint", "stage_snDriveGame",
       "dialog2_licenseCard"],
     patterns: [/^stage_riderSchool/],
   },
@@ -137,7 +139,7 @@ const RULES: Rule[] = [
       "stage_exchangeSystem", "stage_periodExchangeSystem", "stage_boomhillExchange", "stage_magicHat",
       "stage_hitPangPang", "stage_blockCatch", "sound_fx_treasureHunt", "sound_fx_countdownBox",
       "sound_fx_hitPangPang", "sound_fx_blockCatch", "sound_bgm_treasureHunt", "sound_bgm_burningSlot",
-      "sound_bgm_fishing", "sound_bgm_hitPangPang", "dialog2_eventMenu", "dialog2_eventMenuGachaMultiDialog"],
+      "sound_bgm_fishing", "sound_bgm_hitPangPang", "dialog2_eventMenu", "dialog2_eventMenuGachaMultiDialog", "dialog2_boomhillExchangeItem", "dialog"],
   },
   {
     id: "club", title: "俱乐部", description: "俱乐部各页面",
@@ -198,7 +200,10 @@ function trackThemes(files: readonly ResourceFileSpec[], packs: readonly Rho5Pac
   for (const [theme, set] of themes) {
     for (const extra of [`theme_${theme}`, `sound_bgm_${theme}`, `sound_bgm_${theme}2`, `sound_bgm_${theme}_2`,
       ...(theme === "ice" ? [`sound_bgm_${XMAS_BGM_THEME}`] : []),
-      ...(theme === "tw" ? ["sound_taiwan_import"] : [])]) {
+      ...(theme === "tw" ? ["sound_taiwan_import"] : []),
+      ...(theme === "transFormer" ? ["theme_mechanic"] : []),
+      ...(theme === "tomb" ? ["theme_tomb_update", "theme_camelot", "theme_olympos"] : []),
+      ...(theme === "panda" ? ["theme_ice"] : [])]) {
       const name = names.get(extra.toLowerCase());
       if (name) set.add(name);
     }

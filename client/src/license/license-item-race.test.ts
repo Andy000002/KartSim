@@ -19,7 +19,7 @@ import type { LicenseMissionSpec } from "./license-mission";
 const project = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
 /** The real controller on the license authority, the server clock 1000 ms ahead as in the fixture. */
-function race(options: { capacity?: 1 | 2; startSlots?: number[]; cubeItem?: number; refill?: boolean;
+function race(options: { capacity?: 1 | 2; ammo?: number; startSlots?: number[]; cubeItem?: number; refill?: boolean;
   changers?: { slot: number; item: number }; changeTo?: number; targets?: LicenseItemTarget[];
   landing?(itemId: number, point: Vec3): Vec3 | undefined } = {}) {
   const f = controllerFixture({ capacity: options.capacity ?? 2,
@@ -30,6 +30,7 @@ function race(options: { capacity?: 1 | 2; startSlots?: number[]; cubeItem?: num
     startSlots: options.startSlots ?? [],
     ...(options.cubeItem !== undefined ? { cubeItem: options.cubeItem } : {}),
     refill: options.refill ?? false,
+    ...(options.ammo ? { ammo: options.ammo } : {}),
     ...(options.changers ? { changers: options.changers } : {}),
     ...(options.changeTo !== undefined ? { changeTo: options.changeTo } : {}),
     now: () => f.state.now + SERVER_OFFSET_MS,
@@ -95,7 +96,7 @@ test("导弹练习: the missile locks on the board, hits it and comes back (nonL
 });
 
 test("水炸弹练习: a water bomb thrown at the target traps it when it lands", async () => {
-  const board = target(RIVAL, { x: 0, y: 0, z: 25 });
+  const board = target(RIVAL, { x: 0, y: 0, z: 212 });
   const { f, authority, hits } = race({ capacity: 1, startSlots: [ItemIdx.waterBomb], targets: [board] });
   authority.start();
   await frames(f, authority, 50);
@@ -116,7 +117,7 @@ test("水炸弹练习: thrown at the red mark, the bomb lands on the board 200 u
   press(f, "press");
   await frames(f, authority, 1200);
   assert.deepEqual(hits, [[RIVAL, ItemIdx.waterBomb]]);
-  // Without a landing it falls where it was thrown, short of the board.
+  // Without an override the fixed throw lands beyond a board at 200.
   const short = race({ capacity: 1, startSlots: [ItemIdx.waterBomb], targets: [target(RIVAL, { x: 0, y: 0, z: 200 })] });
   short.authority.start();
   await frames(short.f, short.authority, 50);
@@ -349,4 +350,15 @@ test("克服大魔王: the devil's swapped steering ends with the race", () => {
   // Left for the menu mid-reverse (no frame clears it): the next race steers normally.
   items.dispose();
   assert.deepEqual([host.drivingInput.inverted, host.drivingInput.swapped], [false, false]);
+});
+
+test("故事道具攻击弹药包含已装填的一发，耗尽后不能再发射", async () => {
+  const { authority } = race({ capacity: 1, ammo: 3, startSlots: [ItemIdx.rocket] });
+  authority.start();
+  for (const left of [2, 1, 0]) {
+    await authority.sendItem("use", { itemId: ItemIdx.rocket });
+    assert.equal(authority.remainingAmmo, left);
+    assert.equal(authority.currentSlots[0], left ? ItemIdx.rocket : -1);
+  }
+  await assert.rejects(authority.sendItem("use", { itemId: ItemIdx.rocket }), /ITEM_NOT_HELD/);
 });

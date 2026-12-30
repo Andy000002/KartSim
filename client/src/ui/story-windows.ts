@@ -1,3 +1,5 @@
+import { drawAtlasUv } from "./atlas-slice";
+import type { ItemIcons, RewardLike } from "../menus/item-icons";
 import { gameLocale, tr } from "../i18n/locale";
 import { translateItemName } from "../i18n/item-names";
 import { storyPrizeText } from "../story/story-prize-text";
@@ -6,7 +8,7 @@ import { C8, F9, U1, _w, h2, te } from "../generated/library.js";
 import { showLobbyMessageBox } from "../multiplayer/lobby-dialog-views";
 import type { StoryChapter, StoryMission, StoryNode, StoryScenePage,
   StoryStep } from "../story/story-data";
-import { PLAYABLE_STORY_MISSIONS } from "../story/story-data";
+import { playableStoryMission } from "../story/story-data";
 import { SCENE_ROOT, STORY_ROOT } from "../story/story-resources";
 import type { StoryTrackCard } from "./story-track-card";
 
@@ -597,9 +599,10 @@ export async function openStoryMap(options: StoryMapOptions): Promise<StoryMapWi
           const originX = rect.x + background.x - offset();
           const originY = rect.y + background.y;
           for (const panel of panels) {
-            const [u0, v0, u1, v1] = panel.uv ?? [0, 0, panel.texture.width, panel.texture.height];
-            context.drawImage(panel.texture.image, u0!, v0!, u1! - u0!, v1! - v0!,
-              originX + panel.rect.x, originY + panel.rect.y, panel.rect.width, panel.rect.height);
+            const uv = panel.uv ?? [0, 0, panel.texture.width, panel.texture.height];
+            drawAtlasUv(context, panel.texture.image, uv, {
+              ...panel.rect, x: originX + panel.rect.x, y: originY + panel.rect.y,
+            });
           }
           context.restore();
         } };
@@ -635,7 +638,15 @@ export async function openStoryMap(options: StoryMapOptions): Promise<StoryMapWi
 // ---------------------------------------------------------------------------
 // One step (stage_scenarioReady mq_window)
 
+export interface StoryRiderPreview {
+  render(context: CanvasRenderingContext2D, rect: Rect, time: number): void;
+  dispose(): void;
+}
+
 export interface StoryReadyOptions {
+  loadPreview?(): Promise<StoryRiderPreview | undefined>;
+  rewardIcon?: RewardLike;
+  goal?: { amount: number; target: number };
   library: StoryWindowLibrary;
   root: HTMLElement;
   chapter: StoryChapter;
@@ -644,12 +655,15 @@ export interface StoryReadyOptions {
   trackTitle: string;
   trackCard?: StoryTrackCard;
   cleared: boolean;
+  /** Offline practice previews the prizes without granting them. */
+  rewardEmblem?: number;
+  previewPrize?: boolean;
   /** Why the step cannot start here, if it cannot. */
   unavailable?: string;
   /**
    * 卡丁城送货任务 reuse the window for a step that is no race: the badge
    * text (instead of 第 N 关), the start and close button labels, and
-   * whether it can start (instead of PLAYABLE_STORY_MISSIONS).
+   * whether it can start (instead of playableStoryMission).
    */
   badgeText?: string;
   startLabel?: string;
@@ -722,9 +736,16 @@ function paintBadge(context: CanvasRenderingContext2D, text: string, rect: Rect)
 }
 
 /** "赛道完成 %d回/%d回" with this step's count. */
-export function storyMissionText(template: string, cleared: boolean): string {
+export function storyMissionText(template: string, cleared: boolean, goal?: StoryReadyOptions["goal"]): string {
+  const target = goal?.target ?? 1;
+  const amount = cleared ? target : Math.min(target, Math.max(0, goal?.amount ?? 0));
   let index = 0;
-  return template.replace(/%d/g, () => (index++ === 0 ? (cleared ? "1" : "0") : "1"));
+  // The release mixes %d race counts with %.1f / %.2f km. Some goals
+  // already spell out the target, leaving just one placeholder.
+  return template.replace(/%d|%\.(\d)f/g, (_match, digits?: string) => {
+    const value = index++ === 0 ? amount : target;
+    return digits === undefined ? String(value) : (value / 1000).toFixed(+digits);
+  });
 }
 
 
@@ -732,6 +753,7 @@ export function storyMissionText(template: string, cleared: boolean): string {
 export function storyMissionImage(mission: Pick<StoryMission, "kind" | "timeLimitMs">): string {
   switch (mission.kind) {
     case "TimeAttack": return mission.timeLimitMs > 0 ? "mq_시간체크@zz" : "mq_타임어택@zz";
+    case "Multi": return "mq_멀티@zz";
     case "Shadow": return "mq_섀도우@zz";
     case "Tracing":
     case "Escape": return "mq_추격@zz";
@@ -749,9 +771,31 @@ export async function openStoryReady(options: StoryReadyOptions): Promise<Window
   const { library, step, chapter, mission } = options;
   const roots = ["stage_/scenarioReady", "stage_/common"];
   const raw = await F9(library, "stage_/scenarioReady", "mq_window@zz") as StoryNode;
+  const prizeIcon = options.rewardIcon ? undefined : options.rewardEmblem ? { resourceRoot: "etc_/emblem", texture: options.rewardEmblem+"_51" }
+    : !options.previewPrize && !step.prize ? undefined
+    : step.prize === "耀竹城徽章" ? { resourceRoot: "etc_/emblem", texture: "8881_51" }
+    : /^金币\s*\d+$/.test(step.prize ?? "") ? { resourceRoot: "stage_/mqShop", texture: "common_icon_lucci" }
+    : undefined;
   // The release fills these two panels per step: the step number badge and
   // the mission type picture.
   const definition = pruneMissingTextures(library, mapTree(raw, node => {
+    // The native renderer composites the rider over the stage background.
+    // Keep the BML coordinates and move only its paint order on the canvas.
+    if (name(node) === "준비") {
+      const rider = node.children.find(child => name(child) === "캐릭터창");
+      const children = node.children.filter(child => child !== rider);
+      const background = children.findIndex(child => name(child) === "img_playerBG");
+      if (rider && background >= 0) {
+        children.splice(background + 1, 0, rider);
+        return { ...node, children };
+      }
+    }
+    if (name(node) === "trackInfoCard" && mission.kind === "Multi")
+      return withAttributes(node, { texture: "멀티트랙@zz", uvRect: undefined });
+    if (name(node) === "emblem" && prizeIcon)
+      return withAttributes(node, { ...prizeIcon, uvRect: undefined, visible: "true" });
+    if (options.previewPrize && T(node, "text") === "#sb(prize)")
+      return withAttributes(node, { text: tr("原版奖励预览") });
     if (name(node) === "missionImage")
       return withAttributes(node, { texture: options.missionImage ?? storyMissionImage(mission) });
     // The lobby drops the placeholder theme texture the same way.
@@ -762,18 +806,22 @@ export async function openStoryReady(options: StoryReadyOptions): Promise<Window
     return undefined;
   }), roots);
   const badge = !!T(findNode(definition, "step") ?? definition, "texture");
-  const playable = (options.playable ?? PLAYABLE_STORY_MISSIONS.has(mission.kind)) && !options.unavailable;
+  const playable = (options.playable ?? playableStoryMission(mission)) && !options.unavailable;
   const start = (): void => {
     if (!playable) return;
     options.onActivate?.();
     options.onStart();
   };
-  return openWindow({
+  let preview: StoryRiderPreview | undefined;
+  let icons: ItemIcons | undefined;
+  const view = await openWindow({
     library, root: options.root, definition, roots, label: tr("故事关卡：{title}", { title: step.title }),
     onCancel: options.onClose, onConfirm: start,
     state: node => {
       switch (name(node)) {
         case "scenarioChapterTitle": return storyMenuLabelState(node, chapter.title);
+        case "캐릭터창": return { paint: (context: CanvasRenderingContext2D, rect: Rect) =>
+          preview?.render(context, rect, performance.now()) };
         case "step": return badge ? {} : { paint: (context: CanvasRenderingContext2D, rect: Rect) => {
           context.save();
           context.fillStyle = "rgba(16,38,104,.85)";
@@ -789,7 +837,7 @@ export async function openStoryReady(options: StoryReadyOptions): Promise<Window
         case "howtoClear": return { text: "", paint: (context: CanvasRenderingContext2D, rect: Rect) =>
           paintStoryLabel(context, node, step.howToClear, rect, true) };
         case "missionText": return { text: "", paint: (context: CanvasRenderingContext2D, rect: Rect) =>
-          paintStoryLabel(context, node, storyMissionText(step.missionText, options.cleared), rect, true) };
+          paintStoryLabel(context, node, storyMissionText(step.missionText, options.cleared, options.goal), rect, true) };
         case "trackInfoCard": return options.trackCard ? {
           paint: (context: CanvasRenderingContext2D, rect: Rect) => {
             const card = options.trackCard!;
@@ -807,8 +855,16 @@ export async function openStoryReady(options: StoryReadyOptions): Promise<Window
         case "lblPrize": return { text: "", paint: (context: CanvasRenderingContext2D, rect: Rect) =>
           paintStoryLabel(context, node, storyPrizeText(step.prize ?? "", translateItemName), rect, true) };
         case "clearStep": return { visible: options.cleared };
-        case "itemPanel":
-        case "emblem": return { visible: false };
+        case "itemPanel": return options.rewardIcon ? {
+          paint: (context: CanvasRenderingContext2D, rect: Rect) => {
+            const icon = icons?.icon(options.rewardIcon!);
+            if (!icon) return;
+            const scale = Math.min(rect.width / icon.width, rect.height / icon.height);
+            const width = icon.width * scale, height = icon.height * scale;
+            context.drawImage(icon.image, rect.x + (rect.width - width) / 2,
+              rect.y + (rect.height - height) / 2, width, height);
+          } } : { visible: false };
+        case "emblem": return { visible: !!T(node, "texture") };
         case "시작": return { label: options.startLabel ?? tr("开始"), disabled: !playable,
           action: playable ? start : undefined };
         case "아이템배틀": return { visible: false };
@@ -818,6 +874,42 @@ export async function openStoryReady(options: StoryReadyOptions): Promise<Window
       return {};
     },
   });
+  const startKey = (event: KeyboardEvent): void => {
+    if (event.key !== "F5" || event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (!event.repeat) start();
+  };
+  view.element.addEventListener("keydown", startKey, true);
+  let frame = 0;
+  const dispose = view.dispose.bind(view);
+  view.dispose = () => {
+    if (view.disposed) return;
+    view.element.removeEventListener("keydown", startKey, true);
+    cancelAnimationFrame(frame);
+    icons?.dispose();
+    preview?.dispose();
+    dispose();
+  };
+  if (options.rewardIcon) {
+    void import("../menus/item-icons").then(({ ItemIcons }) => {
+      if (view.disposed) return;
+      icons = new ItemIcons(library, undefined, () => { if (!view.disposed) view.render(); });
+      view.render();
+    }).catch(error => console.warn("[story] prize", error));
+  }
+  void options.loadPreview?.().then(model => {
+    if (!model) return;
+    if (view.disposed) { model.dispose(); return; }
+    preview = model;
+    const draw = (): void => {
+      if (view.disposed) return;
+      view.render();
+      frame = requestAnimationFrame(draw);
+    };
+    draw();
+  }).catch(error => console.warn("[story] rider", error));
+  return view;
 }
 
 // ---------------------------------------------------------------------------
@@ -900,6 +992,8 @@ export async function openStoryScene(options: StorySceneOptions): Promise<Window
     return messageSegments.parts;
   };
   const lastSegment = (): boolean => segment >= parts().length - 1;
+  const nextLabel = (): string => index >= pages.length - 1 && lastSegment()
+    ? options.lastLabel ?? tr("开始比赛") : tr("下一句");
   let view: WindowView | undefined;
   let finished = false;
   const finish = (completed = false): void => {
@@ -946,7 +1040,7 @@ export async function openStoryScene(options: StorySceneOptions): Promise<Window
         case "Background2": return { paint: background(2) };
         case "sceneContainer": return {
           // Clicking the picture also turns the page, as in the release.
-          action: advance, label: tr("下一句"),
+          action: advance, label: nextLabel(),
           paint: (context: CanvasRenderingContext2D, rect: Rect) => {
             for (const character of page?.characters ?? []) {
               const sprite = spriteName(character.id, character.emotion);
@@ -976,9 +1070,7 @@ export async function openStoryScene(options: StorySceneOptions): Promise<Window
           paintStoryLabel(context, node, text[segment] ?? "", rect);
         } };
         // The release 확인버튼 (确认), drawn with its own four states.
-        case "next": return { label: index >= pages.length - 1 && lastSegment()
-          ? options.lastLabel ?? tr("开始比赛") : tr("下一句"),
-          action: advance };
+        case "next": return { label: nextLabel(), action: advance };
         case "script": return { visible: false };
         case "goBackButton": return { label: options.skipLabel ?? tr("跳过剧情"), action: () => {
           options.onActivate?.(); finish(); } };

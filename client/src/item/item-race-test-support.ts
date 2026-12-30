@@ -46,6 +46,14 @@ export const TEST_ITEM_STATES: Readonly<Record<string, StateSpec[]>> = {
   waterBomb: BOMB(2000),
   waterFly: [["Use", 2000], ["Affect", 1000], ["EscapeAffect", 2000], ["Shield", 1000], ["AfterBoost", 0]],
   rocket: ROCKET,
+  rocket5: ROCKET,
+  ghost: [["Use", 500], ["Affect", 9000]],
+  rollingBomb: [["Use", 2000], ["Set", 1000, { size: 15 }], ["Affect", 2000],
+    ["EscapeAffect", 2000], ["AfterBoost", 0]],
+  rollingCokeBomb: [["Use", 2000], ["Set", 1000, { size: 15 }], ["Affect", 2500],
+    ["EscapeAffect", 2000], ["SpecialShield", 2000], ["AfterBoost", 0]],
+  rollingInfectedBomb: [["Use", 2000], ["Set", 1000, { size: 15 }], ["Affect", 2000],
+    ["PostAffect", 5000], ["SpecialShield", 2000]],
   guideRocket: ROCKET,
   randomRocket: ROCKET,
   magnet: [AIM, ["Use", 3000]],
@@ -113,6 +121,7 @@ export const TEST_ITEM_STATES: Readonly<Record<string, StateSpec[]>> = {
   lionMaskRocket: [AIM, ["Use", 1500], ["Affect", 2000], ["AffectSmall", 5000], ["Shield", 1000]],
   abyssBarricade: BARRICADE(4.5, 2000),
   pantherRocket: BLIND_ROCKET,
+  cashPlusRocket: BLIND_ROCKET,
   talisman: [["Use", 1500], ["Affect", 4000], ["EscapeAffect", 500], ["Postaffect", 500], ["Shield", 1000]],
 };
 
@@ -185,7 +194,7 @@ export class FakeEffects {
     this.directionPresses = [];
     return presses;
   }
-  escapeHold(delayMs = 0): boolean {
+  escapeHold(delayMs = 0, _useId?: number): boolean {
     this.escapedHolds.push(delayMs);
     return this.active.has("hold");
   }
@@ -237,8 +246,8 @@ export class FakePresenter implements ItemRacePresenter {
     options?: unknown): void {
     this.calls.push(["kartEffect", playerId, kind, startMs, durationMs, ...(options ? [options] : [])]);
   }
-  endKartEffect(playerId: string, kind: ItemKartEffect): void {
-    this.calls.push(["endKartEffect", playerId, kind]);
+  endKartEffect(playerId: string, kind: ItemKartEffect, options?: unknown): void {
+    this.calls.push(["endKartEffect", playerId, kind, ...(options ? [options] : [])]);
   }
   sound(itemId: number, stem: string, options?: unknown): void {
     this.calls.push(["sound", itemId, stem, options]);
@@ -311,7 +320,7 @@ export function pose(position: Vec3, forward: Vec3 = { x: 0, y: 0, z: 1 }): Item
 
 export function controllerFixture(options: { teamRace?: boolean; presenter?: boolean;
   capacity?: number; passives?: ItemPassiveTable; itemIds?: Readonly<Record<string, unknown>>;
-  raceId?: string; trackId?: string; changers?: ItemChangers;
+  raceId?: string; trackId?: string; changers?: ItemChangers; phones?: string[];
   animalBoosters?: ItemCatalog["animalBoosters"] } = {}): ControllerFixture {
   const physics = new FakePhysics();
   if (options.capacity) physics.itemSlotCapacity = options.capacity;
@@ -323,8 +332,9 @@ export function controllerFixture(options: { teamRace?: boolean; presenter?: boo
   const catalog = testItemCatalog({ ...(options.passives ? { passives: options.passives } : {}),
     ...(options.animalBoosters ? { animalBoosters: options.animalBoosters } : {}) });
   const teamRace = options.teamRace ?? false;
-  const itemIds = (playerId: string) => options.itemIds?.[playerId] !== undefined
-    ? { itemIds: options.itemIds[playerId] } : {};
+  const itemIds = (playerId: string) => ({
+    ...(options.itemIds?.[playerId] !== undefined ? { itemIds: options.itemIds[playerId] } : {}),
+    ...(options.phones?.includes(playerId) ? { phone: true } : {}) });
   const controllerOptions: ItemRaceControllerOptions = {
     playerId: SELF,
     roster: [

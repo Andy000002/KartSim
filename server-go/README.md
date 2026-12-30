@@ -7,6 +7,8 @@
 
 玩家必须登录：默认开放注册、没有游客模式；新账号领取新手礼包后才能进入联机。账号经济见下文[“账号经济”](#账号经济)。权威设计约定见 [`DESIGN.md`](DESIGN.md) 与 [`ECONOMY.md`](ECONOMY.md)；浏览器协议见仓库根的 [`SERVER_PROTOCOL.md`](../SERVER_PROTOCOL.md)。
 
+[赛季功能与验证](SEASON.md)列出耀竹城版本的玩法入口、开放日期、活动结算、数据库迁移和与客户端的差异。
+
 ## 架构
 
 ```
@@ -120,7 +122,7 @@
 
 ### 经济数据（商店目录与等级表）
 
-`internal/data/economy/catalog.json`、`levels.json` 与计时赛赛道表 `tracks.json`（368 条，`POST /api/timeattack/settle` 只接受其中的 `trackId`）由导出工具从 `mirror/p3553` 的原版资源生成，并以 `go:embed` 编入 kart-data，**不要手改**：
+`internal/data/economy/catalog.json`、`levels.json` 与计时赛赛道表 `tracks.json`（928 条，`POST /api/timeattack/settle` 只接受其中的 `trackId`）由导出工具从 `mirror/p3553` 的原版资源生成，并以 `go:embed` 编入 kart-data，**不要手改**：
 
 ```sh
 cd client
@@ -130,6 +132,20 @@ node --import tsx tools/export-economy-data.mjs --out DIR  # 写到其他目录�
 ```
 
 工具直接运行浏览器的资源库与 `loadTimeAttackGarageCatalog`，保证商店与车库目录一致（赛道表取自 `timeAttackTrackCatalog()`）。三个文件都带内容 SHA-256 版本号；目录版本就是 `GET /api/shop/catalog` 的 `ETag`。重新生成后要重新构建并重启 kart-data（`go test ./internal/data/economy` 会校验版本号与内容一致）。
+
+### 竞速房间的随机赛道
+
+房主选择随机卡后，房间保留 `randomTrackCode`，开赛时由游戏节点抽出本局的 `race.trackId`。代码 3–7 分别对应国服 `randomTrack@cn.bml` 的五个人气组（极易到极难）。同一条赛道可以在多个组里出现。极易还包括六条允许参加竞速的道具图。代码 0、40、8、30 分别是全部、竞速、新图、反方向随机。新图卡只预览前十张，抽取使用完整名单。
+
+网页选图器和服务端导出工具共用 `timeAttackRandomTrackGroups`。竞速随机会排除国服标记为屏蔽、不可选或仅训练的赛道。服务器在所选组内排除管理员停用的地图后等概率抽取，整组停用时返回 `NO_ENABLED_TRACKS`。道具赛和有专属赛道的玩法仍用各自的名单。
+
+更新赛道资源后，在有完整 p3553 合并表的工作树中运行以下命令。提交生成的 `internal/game/lobby/speed-random-tracks.json`，再重新构建并更新 `kart-data` 和所有游戏节点。
+
+```sh
+cd client
+node --import tsx tools/export-speed-random-tracks.mjs
+node --import tsx tools/export-speed-random-tracks.mjs --check
+```
 
 ### 道具赛数据（概率表与道具赛道）
 
@@ -455,13 +471,14 @@ smoke 类脚本会在所连集群的 MySQL 中留下测试账号、档案、赛�
 | `POST /api/messenger/friends/respond` | `{"accountId","accept"}` → `{"friend"}`（同意）或 `{"ok":true}`（拒绝）；404 `REQUEST_NOT_FOUND`、409 `FRIEND_LIMIT`/`TARGET_FRIEND_LIMIT` |
 | `POST /api/messenger/friends/cancel`、`/friends/remove` | `{"accountId"}` → `{"ok":true}`：撤回我的请求（404 `REQUEST_NOT_FOUND`）、删除好友（双方，404 `FRIEND_NOT_FOUND`） |
 | `POST /api/messenger/friends/favorite` | `{"accountId","favorite"}` → `{"friend"}`；404 `FRIEND_NOT_FOUND` |
+| `POST /api/messenger/room-invite` | `{"accountId","roomId"}` → `{"ok":true}`，向允许接收邀请的在线好友推送 `room-invite`。邀请有效 60 秒，向同一好友再次邀请需间隔 10 秒。好友同意后用全局大厅 `join` 加入，附带 `invitedBy` 指向邀请人账号，加密房须输入密码。详见 [DESIGN.md §9.3–9.4](DESIGN.md)。 |
 | `POST /api/messenger/outbox/clear` | → `{"deleted"}`：隐藏已被同意或拒绝的请求卡片 |
 | `POST /api/messenger/blocks/add`、`/blocks/remove` | `{"accountId"}` → `{"block"}` / `{"ok":true}`；屏蔽同时删除好友关系与双方的请求。404 `PLAYER_NOT_FOUND`、400 `CANNOT_BLOCK_SELF`、409 `BLOCK_LIMIT`（100）、404 `BLOCK_NOT_FOUND` |
 | `PUT /api/messenger/settings` | `{"blockFriendRequests","blockGameInvites","invisible"}`（都必填，否则 400 `INVALID_REQUEST`）→ 同样的对象 |
 | `GET /api/messenger/messages?with=&before=&limit=` | 与某人的消息（旧 → 新，默认 30 条、最多 100）→ `{"messages","hasMore"}`；`with` 非法 400 `INVALID_ACCOUNT_ID` |
 | `POST /api/messenger/messages` | `{"to","text","clientId"}` → `{"message","duplicate"}`（`clientId` 为 UUID，重复提交返回原消息）；文本去掉首尾空白后 1–30 字。403 `NOT_FRIENDS`、400 `INVALID_MESSAGE`/`INVALID_REQUEST_ID`、429 `{"error":"CHAT_FLOOD","mutedUntil"}` |
 | `POST /api/messenger/read`、`/conversations/hide` | `{"with","upTo"}` / `{"with"}` → `{"ok":true}`：已读到某条消息；隐藏会话并清除我这一侧的记录（新消息会让它重新出现） |
-| `GET /api/messenger/ws` | WebSocket。第一帧（10 秒内）`{"type":"hello","token"}` → `{"type":"welcome","accountId","serverTime","state"}`；之后 `ping`→`pong`、`send`→`sent`（另推 `message`）、`read`。推送 `presence`、`message`、`sync`、`notice`。关闭码 1001 服务关闭、1008 刷屏或发送缓冲溢出、4001 会话结束（token 无效、退出登录、每 5 分钟复查）、4002 同一账号超过 4 个连接时最早的一个被替换。反向代理必须转发升级头（见“分布式部署”的 Nginx 示例） |
+| `GET /api/messenger/ws` | WebSocket。第一帧（10 秒内）`{"type":"hello","token"}` → `{"type":"welcome","accountId","serverTime","state"}`；之后 `ping`→`pong`、`send`→`sent`（另推 `message`）、`read`。推送 `presence`、`message`、`sync`、`notice` 和 `room-invite`。关闭码 1001 服务关闭、1008 刷屏或发送缓冲溢出、4001 会话结束（token 无效、退出登录、每 5 分钟复查）、4002 同一账号超过 4 个连接时最早的一个被替换。反向代理必须转发升级头（见“分布式部署”的 Nginx 示例） |
 
 私聊消息保存 30 天；未处理的好友请求 7 天后自动拒绝，被同意或拒绝的请求卡片 7 天后删除（都由每小时的清理完成）。
 
@@ -711,7 +728,7 @@ server {
     ssl_certificate     /etc/ssl/kart/fullchain.pem;
     ssl_certificate_key /etc/ssl/kart/privkey.pem;
 
-    root /srv/kartsim/dist;            # client/ 的 npm run build 产物与游戏资源
+    root /srv/kartsim/dist;            # client/ 的 npm run build 产物（官网、游戏页）与游戏资源
     client_max_body_size 8m;
 
     # 压缩：npm run build 已为 JS、CSS、wasm 等生成 .gz，gzip_static 直接发送（主包约 4 MB → 0.45 MB）；
@@ -725,12 +742,25 @@ server {
     gzip_comp_level 5;
     gzip_types text/css application/javascript application/json application/wasm;
 
+    # 官网在 /，游戏在 /play/，见下面“官网、游戏页与下载”。
+    absolute_redirect off;
+
     # 页面与 service worker 每次都向服务器确认，更新后立即生效（缺了这几行，浏览器会按启发式缓存先打开旧版页面，
     # 进首页后才发现新版本再刷新一次）；/assets/ 下的文件名带内容哈希，长期缓存，更新时只下载变了的文件。
     location = / {
+        # 游戏还在 / 时的旧链接，参数原样带到 /play/。
+        if ($args ~ "(^|&)(testmap|ghost-debug)=") {
+            return 302 /play/$is_args$args;
+        }
         add_header Cache-Control "no-cache";
     }
     location = /index.html {
+        add_header Cache-Control "no-cache";
+    }
+    location ^~ /play/ {
+        add_header Cache-Control "no-cache";
+    }
+    location ^~ /site/ {
         add_header Cache-Control "no-cache";
     }
     location = /editor.html {
@@ -741,6 +771,40 @@ server {
     }
     location /assets/ {
         add_header Cache-Control "public, max-age=31536000, immutable";
+    }
+
+    # 原生客户端的安装包与 latest.json、它要下载的资源包：放在 dist 以外，重新构建不会清掉。没有的文件必须是 404。
+    location ^~ /download/ {
+        root /srv/kartsim/files;       # /srv/kartsim/files/download/latest.json …
+        types {
+            application/json                         json;
+            application/vnd.android.package-archive  apk;
+            application/octet-stream                 ipa;
+            application/zip                          zip;
+        }
+        default_type application/octet-stream;
+        add_header Cache-Control "no-cache";
+        location ~ \.(apk|ipa|zip)$ {
+            add_header Cache-Control "no-cache";
+            add_header Content-Disposition "attachment";
+        }
+    }
+    location ^~ /kart-client/ {
+        root /srv/kartsim/files;       # /srv/kartsim/files/kart-client/latest 和 files/
+        gzip off;
+        types {
+            audio/ogg  ogg;
+        }
+        default_type application/octet-stream;
+        add_header Cache-Control "no-cache";
+        location = /kart-client/latest {
+            etag off;
+            if_modified_since off;
+            add_header Cache-Control "no-store" always;
+        }
+        location /kart-client/files/ {
+            add_header Cache-Control "public, max-age=31536000, immutable";
+        }
     }
 
     # 资源清单是没有扩展名的 JSON。它和档案索引（__p3553/archive-index，约 6 MB）每次进入游戏都向服务器确认，
@@ -832,6 +896,21 @@ server {
 ```
 
 对应设置：数据服务 `KART_PUBLIC_ORIGIN=https://kart.example.com`、`KART_LAN_HOSTS=kart.example.com`、`KART_TRUSTED_PROXIES=<Nginx 到 kart-data 的来源地址>`（同机时默认的回环地址即可；否则注册与登录限流会把所有玩家算作 Nginx 一个 IP）；游戏节点 1 `KART_PUBLIC_ORIGIN=https://game1.example.com`、`KART_LAN_HOSTS=kart.example.com,game1.example.com`，WebRTC 设 `KART_WEBRTC_UDP_PORT=<固定 UDP 端口>`（防火墙放行该 UDP 端口），节点在 NAT 后面时再设 `KART_WEBRTC_PUBLIC_IPS=<公网 IP>`。数据服务的 location 不要传 `X-Forwarded-Host`，否则 `auth/config` 会按“同源开发代理”返回 `backendOrigin: null`（设置了 `KART_PUBLIC_ORIGIN` 时以它为准）。
+
+**官网、游戏页与下载**（从游戏在 `/` 的版本升级时要改 Nginx 配置）：
+
+| 地址 | 内容 | 要求 |
+| --- | --- | --- |
+| `/` | 官网，`dist/index.html`；它自己的文件在 `/site/` | `no-cache` |
+| `/play/` | 游戏，`dist/play/index.html` | `no-cache`；必须是这个文件，不能是官网首页：游戏向自己的地址查有没有新版本，地图工坊从这里打开试跑 |
+| `/editor.html`、`/assets/`、`/sw.js`、`/p3553/`、`/__p3553/`、`/ui/`、`/classic-hud/` | 和以前一样 | |
+| `/download/` | 原生客户端的安装包与 `latest.json` | 没有的文件回 404 |
+| `/kart-client/` | [热更新发布工具](../kart-client/UPDATES.md)生成的 `latest` 和 `files/`，可保留旧版 `Content/` 中的分类目录 | 清单禁用缓存，文件允许断点下载，缺少文件回 404 |
+| `/multiplayer/`、`/api/` | 转给数据服务与游戏节点，和以前一样 | |
+
+- 如果配置里有 `try_files $uri /index.html` 这类回退，不要让它作用到 `/play/`、`/download/` 和 `/kart-client/`：缺文件时回一个 200 的网页，客户端会把它当成安装包信息或资源包来读。
+- 大文件要支持 Range（Nginx 的静态文件默认支持），断点续传和视频拖动靠它。
+- 根目录的 Docker 一键启动已经这样配置（`client/docker/default.conf.template`），两个下载目录用 `.env` 的 `KART_DOWNLOAD_DIR`、`KART_PACKS_DIR` 指定。
 
 ## 备份与运维
 

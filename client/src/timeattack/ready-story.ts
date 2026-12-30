@@ -1,11 +1,19 @@
+import { activeBrowserSession } from "../account/account-runtime";
+import { beginStory, fetchStory, finishStory, storyError, type StorySnapshot } from "../story/story-api";
 import { findTrackChoice } from "../resources/track-duplicates";
 import { gameLocale, tr } from "../i18n/locale";
 import { ensureFeatureResources } from "../ui/resource-panel";
 import { ksvCompression } from "../codecs/ksv-compression";
 import { decodeKsvFile } from "../game/ghost/ksv-codec";
 import { U1 } from "../generated/library.js";
-import { PLAYABLE_STORY_MISSIONS, storyScenePages, type StoryChapter,
+import { b4 } from "../generated/formats.js";
+import panels from "../story/story-panels.json";
+import { playableStoryMission, storyScenePages, type StoryChapter,
   type StoryMission, type StoryStep } from "../story/story-data";
+import { KnockoutRace } from "../story/story-knockout";
+import { createStoryAiRace } from "../story/story-ai";
+import { storyCourseCleared } from "../story/story-course";
+import { chaseFinishCleared, type ChaseRule } from "../story/story-chase";
 import { clearOpenMultiplayerSteps, clearStoryStep, isChapterCleared, isChapterOpen,
   isStepAvailable, isStepCleared, loadStoryProgress, requiredStepCount, saveStoryProgress,
   type StoryProgress } from "../story/story-progress";
@@ -14,17 +22,16 @@ import { STORY_ROOT, StoryResources, type StoryLibrary } from "../story/story-re
 import { storyChapterCardPaths } from "../story/story-card-art";
 import type { StoryMenuChapter } from "../ui/main-menu-view";
 import { decodeStoryTexture, openStoryMap, openStoryMessage, openStoryReady,
-  openStoryScene, type StoryMapWindow } from "../ui/story-windows";
+  openStoryScene, type StoryMapWindow, type StoryRiderPreview } from "../ui/story-windows";
 import { loadStoryTrackCard, type StoryTrackCardLibrary } from "../ui/story-track-card";
 import { ghostEquipmentFromKsv } from "./ghost-equipment";
 import type { ReadySelection } from "./ready-flow";
-import { openReadyHome, type ReadyHomeController } from "./ready-home";
+import { closeReadyHomeWhenCovered, openReadyHome, type ReadyHomeController } from "./ready-home";
 import type { ReadyOptions } from "../ui/ready-options";
 
 /**
  * 故事模式 over the 单人游戏 page: chapter list → chapter map → step window →
  * dialogue → race → back to the map with the step cleared or not.
- * Phase one runs the time attack and rival ghost (Shadow) steps.
  */
 
 interface CatalogEntry { itemId: number; path: string; systemKey?: string; title?: string }
@@ -48,6 +55,7 @@ export interface ReadyStoryController extends ReadyHomeController {
    * still loading from before then drops its window.
    */
   storyGeneration?: number;
+  storySnapshot?: StorySnapshot;
 }
 
 const KSV_Z_CEILINGS = [1500, 3000];
@@ -160,7 +168,7 @@ export async function loadStoryMenu(controller: ReadyStoryController): Promise<S
   const story = resources(controller);
   if (!story) return [];
   const chapters = await story.loadChapters();
-  const progress = loadStoryProgress();
+  const { progress } = await fetchStory(activeBrowserSession());
   const stepsByChapter = new Map<string, StoryStep[]>();
   await Promise.all(chapters.map(async chapter => {
     try {
@@ -176,7 +184,7 @@ export async function loadStoryMenu(controller: ReadyStoryController): Promise<S
     const done = progress.cleared[chapter.name]?.length ?? 0;
     const library = story.library as StoryReadyLibrary;
     return {
-      name: chapter.name, title: chapter.title, subTitle: chapter.subTitle, desc: chapter.desc,
+      id: chapter.id, name: chapter.name, title: chapter.title, subTitle: chapter.subTitle, desc: chapter.desc,
       card: await chapterCard(library, chapter.name),
       sub: await chapterPicture(library, chapter.name),
       showNew: chapter.showNew,
@@ -203,12 +211,19 @@ export async function openStoryChapter(controller: ReadyStoryController, name: s
   try {
     await ensureFeatureResources(controller.host.root, "story").catch(() => undefined);
     const chapter = await chapterOf(story, name);
-    const [steps, map] = await Promise.all([story.loadSteps(name), story.loadMap(name)]);
-    if (stale(controller, started)) return;
-    // Multiplayer goal steps have no race here; once reached they count as done.
-    const opened = clearOpenMultiplayerSteps(loadStoryProgress(), name, steps);
-    if (opened !== loadStoryProgress()) saveStoryProgress(opened);
-    const progress = (): StoryProgress => loadStoryProgress();
+    const account = activeBrowserSession();
+    const [steps, map, snapshot] = await Promise.all([story.loadSteps(name), story.loadMap(name),
+      fetchStory(account,chapter.id)]);
+    if (stale(controller, started) || account!==activeBrowserSession()) return;
+    controller.storySnapshot = snapshot;
+    // Offline practice retains the old local save. It can never unlock an
+    // account reward. Signed-in riders advance these goals in multiplayer.
+    if (!account) {
+      const opened = clearOpenMultiplayerSteps(snapshot.progress, name, steps);
+      if (opened !== snapshot.progress) saveStoryProgress(opened);
+      snapshot.progress = opened;
+    }
+    const progress = (): StoryProgress => snapshot.progress;
     closeStory(controller);
     const window = await openStoryMap({
       library: story.library, root: controller.host.root, chapter, steps, map,
@@ -241,6 +256,40 @@ async function trackTitle(library: StoryReadyLibrary, track: string): Promise<st
   }
 }
 
+interface StoryPanel {
+  reward: string;
+  goal?: number;
+  category?: number;
+  itemId?: number;
+  currency?: string;
+  emblem?: number;
+}
+const storyPanels: Readonly<Record<string, StoryPanel>> = panels;
+
+function fixedEquipment(catalog: StoryCatalog, mission: StoryMission) {
+  const kart = mission.fixedKartId === undefined ? undefined
+    : catalog.karts.find(entry => entry.itemId === mission.fixedKartId);
+  const character = mission.fixedCharId === undefined ? undefined
+    : catalog.characters.find(entry => entry.itemId === mission.fixedCharId);
+  return { kart, character };
+}
+
+async function loadStoryPreview(controller: ReadyStoryController, library: StoryReadyLibrary,
+  mission: StoryMission, started: number): Promise<StoryRiderPreview | undefined> {
+  const selection = controller.host.getSelection();
+  if (!selection || stale(controller, started)) return;
+  const [environment, catalog, { ny }] = await Promise.all([controller.acquireReadyToonEnvironment(library as never),
+    library.timeAttackGarageCatalog(), import("../generated/ui.js")]);
+  const fixed = fixedEquipment(catalog, mission);
+  const kart = fixed.kart ?? (selection.vehicleItemId !== undefined && selection.vehiclePath
+    ? b4(catalog.karts, selection.vehicleItemId, selection.vehiclePath, selection.vehicleSystemKey) : undefined);
+  const character = fixed.character ?? catalog.characters.find(entry => entry.itemId === selection.characterItemId &&
+    entry.path.toLowerCase() === selection.characterPath?.toLowerCase());
+  if (!environment || !kart || !character || stale(controller, started)) return;
+  return (ny as unknown as { load(...args: unknown[]): Promise<StoryRiderPreview> })
+    .load(library, kart, character, environment, controller.host.toonStageBinding, controller.host.getProfile());
+}
+
 async function openStoryStep(controller: ReadyStoryController, chapter: StoryChapter,
   step: StoryStep): Promise<void> {
   const story = resources(controller);
@@ -248,10 +297,18 @@ async function openStoryStep(controller: ReadyStoryController, chapter: StoryCha
   controller.storyBusy = true;
   const started = generation(controller);
   try {
-    const mission = await story.loadMission(chapter.name, step);
+    const info = controller.storySnapshot?.steps[step.id];
+    const progress = controller.storySnapshot?.progress ?? loadStoryProgress();
+    const multi = step.mode === "multi";
+    const key = `${chapter.id}.${step.id}`;
+    const panel = storyPanels[key];
+    const target = info?.goal ?? panel?.goal;
+    const amount = controller.storySnapshot?.progress.goals?.[key] ?? 0;
+    const mission: StoryMission = multi
+      ? { kind: "Multi", track: "", speed: 7, laps: 0, timeLimitMs: 0 }
+      : await story.loadMission(chapter.name, step);
     const library = story.library as StoryReadyLibrary;
-    const tracks = await library.timeAttackTrackCatalog();
-    const track = findTrackChoice(tracks, mission.track);
+    const track = multi ? undefined : findTrackChoice(await library.timeAttackTrackCatalog(), mission.track);
     // The release track card, as the time attack Ready view shows it.
     const cardLibrary = library as unknown as StoryTrackCardLibrary;
     const trackCard = track && typeof cardLibrary.trackMetadata === "function"
@@ -261,11 +318,22 @@ async function openStoryStep(controller: ReadyStoryController, chapter: StoryCha
       }) : undefined;
     if (stale(controller, started)) return;
     closeStoryWindow(controller);
+    const xp = activeBrowserSession()?.summary()?.progress.exp;
+    const unavailable = info?.minExp && xp !== undefined && xp < info.minExp
+      ? storyError(new Error("EXP_REQUIRED"))
+      : multi || track ? undefined : tr("赛道 {track} 不在本地资源中", { track: mission.track });
     const window = await openStoryReady({
-      library, root: controller.host.root, chapter, step, mission, trackCard,
-      trackTitle: trackCard?.title ?? await trackTitle(library, mission.track),
-      cleared: isStepCleared(loadStoryProgress(), chapter.name, step.id),
-      unavailable: track ? undefined : tr("赛道 {track} 不在本地资源中", { track: mission.track }),
+      library, root: controller.host.root, chapter,
+      step: { ...step, prize: info?.reward || panel?.reward || step.prize }, mission, trackCard,
+      rewardEmblem: info?.emblem || panel?.emblem,
+      rewardIcon: panel && !panel.emblem && !info?.emblem ? {
+        category: panel.category ?? 0, itemId: panel.itemId ?? 0, currency: panel.currency,
+      } : undefined,
+      loadPreview: () => loadStoryPreview(controller, library, mission, started),
+      goal: target ? { amount, target } : undefined,
+      trackTitle: multi ? "" : trackCard?.title ?? await trackTitle(library, mission.track),
+      cleared: isStepCleared(progress, chapter.name, step.id), previewPrize: !info,
+      playable: multi || playableStoryMission(mission), unavailable,
       onStart: () => { void playStoryStep(controller, chapter, step, mission); },
       onClose: () => {
         closeStoryWindow(controller);
@@ -279,8 +347,8 @@ async function openStoryStep(controller: ReadyStoryController, chapter: StoryCha
     }
     controller.storyWindow = window;
     // 开始 stays in its release disabled state; say why in the release message box.
-    if (!track) showStoryMessage(controller, tr("赛道 {track} 不在本地资源中。", { track: mission.track }));
-    else if (!PLAYABLE_STORY_MISSIONS.has(mission.kind))
+    if (unavailable) showStoryMessage(controller, unavailable);
+    else if (!multi && !playableStoryMission(mission))
       showStoryMessage(controller, tr("这一关的玩法网页版暂未开放，敬请期待。"));
   } catch (error) {
     report(controller, error);
@@ -357,24 +425,25 @@ export function storyGhostSources(bytes: Uint8Array, track: string, mission: Sto
     players: Array<{ equipment: Record<string, unknown>; playerName?: string }>;
     records: unknown[];
   };
-  const rival = mission.rival;
-  const kart = rival?.kartId !== undefined &&
-    catalog.karts.some(entry => entry.itemId === rival.kartId) ? rival.kartId : undefined;
-  const character = rival?.characterId !== undefined &&
-    catalog.characters.some(entry => entry.itemId === rival.characterId)
-    ? rival.characterId : undefined;
+  // A few older races (chapter4, step 2) list a reserve actor without a
+  // recorded kart. Only start riders with real playback data.
+  if (mission.knockout && (!raw.records.length || raw.records.length > mission.knockout.rivals.length ||
+    raw.players.length !== raw.records.length)) throw new Error(tr("对手录像无法读取。"));
   const sources = raw.players.slice(0, raw.records.length).map((player, index) => {
+    const rival = mission.knockout?.rivals[index] ?? (index === 0 ? mission.rival : undefined);
     const equipment = ghostEquipmentFromKsv(player.equipment as never,
-      rival?.name ?? player.playerName ?? "") as unknown as StoryGhostSource["equipment"];
-    if (index === 0) {
-      if (kart !== undefined) equipment.kart = kart;
-      if (character !== undefined) equipment.character = character;
-    }
-    // The playback drives from the slot it was recorded in (slot 0 for all
-    // but three story .ksv files); the player takes the first slot left free
-    // (the release pf0), so the two never start on top of each other.
+      rival?.name || player.playerName || "") as unknown as StoryGhostSource["equipment"];
+    if (rival?.kartId !== undefined && catalog.karts.some(entry => entry.itemId === rival.kartId))
+      equipment.kart = rival.kartId;
+    if (rival?.characterId !== undefined && catalog.characters.some(entry => entry.itemId === rival.characterId))
+      equipment.character = rival.characterId;
+    if (rival?.paint !== undefined) equipment.kartPaint = rival.paint;
+    if (rival?.dye !== undefined) equipment.characterColor = rival.dye;
+    // Keep the recorded grid positions. The player takes the first free slot.
     if (!Number.isInteger(equipment.startSlot)) equipment.startSlot = index;
-    return { equipment, record: raw.records[index], timeBase: "countdown" };
+    const offset = mission.chase?.startOffsetMs ?? mission.knockout?.startOffsetMs;
+    return { equipment, record: raw.records[index], timeBase: "countdown",
+      ...(offset ? { timeOffsetMs: offset } : {}) };
   });
   return { sources, timeMs: raw.bestTimeMs ?? 0 };
 }
@@ -382,10 +451,18 @@ export function storyGhostSources(bytes: Uint8Array, track: string, mission: Sto
 /** Clear rule of a finished race. */
 export function storyStepResult(mission: StoryMission, outcome: StoryRaceOutcome,
   rivalTimeMs: number): { cleared: boolean; message: string } {
-  if (!outcome.finished) return { cleared: false, message: tr("任务失败：没有完成比赛") };
-  if (mission.kind === "Shadow" && rivalTimeMs > 0 && outcome.elapsedMs >= rivalTimeMs)
+  if (outcome.cleared === true && mission.chase) return { cleared: true, message: tr("任务成功！") };
+  if (outcome.cleared === false || !outcome.finished)
+    return { cleared: false, message: tr("任务失败：没有完成比赛") };
+  if (mission.chase && (mission.kind === "Tracing" || mission.kind === "Escape") &&
+    !chaseFinishCleared({ ...mission.chase, kind: mission.kind, rivalTimeMs }, outcome.elapsedMs))
     return { cleared: false, message: tr("任务失败：没有赢过{rival}", { rival: mission.rival?.name ?? tr("对手") }) };
-  if (mission.timeLimitMs > 0 && outcome.elapsedMs > mission.timeLimitMs)
+  const raceClock = outcome.elapsedMs + (mission.knockout?.startOffsetMs ?? 0);
+  if ((mission.kind === "Shadow" || mission.knockout?.type === "rank") &&
+    rivalTimeMs > 0 && raceClock >= rivalTimeMs)
+    return { cleared: false, message: tr("任务失败：没有赢过{rival}", { rival: mission.rival?.name ?? tr("对手") }) };
+  if (mission.course ? !storyCourseCleared(mission.course, outcome.elapsedMs, mission.timeLimitMs)
+    : mission.timeLimitMs > 0 && outcome.elapsedMs > mission.timeLimitMs)
     return { cleared: false, message: tr("任务失败：没有在规定时间内完成") };
   return { cleared: true, message: tr("任务成功！") };
 }
@@ -394,7 +471,18 @@ async function startStoryRace(controller: ReadyStoryController, chapter: StoryCh
   step: StoryStep, mission: StoryMission, started: number): Promise<void> {
   const story = resources(controller);
   if (!story || stale(controller, started)) return;
-  if (!PLAYABLE_STORY_MISSIONS.has(mission.kind)) return;
+  if (step.mode === "multi") {
+    closeStory(controller);
+    try {
+      const opening = controller.openMultiplayer("speedIndiCombine", "ordinary");
+      closeReadyHomeWhenCovered(controller);
+      await opening;
+    } catch (error) {
+      if (!stale(controller, started)) report(controller, error);
+    }
+    return;
+  }
+  if (!playableStoryMission(mission)) return;
   try {
     const library = story.library as StoryReadyLibrary;
     const host = controller.host;
@@ -405,10 +493,7 @@ async function startStoryRace(controller: ReadyStoryController, chapter: StoryCh
       library.timeAttackTrackCatalog()]);
     const track = findTrackChoice(tracks, mission.track);
     if (!track) throw new Error(tr("赛道 {track} 不在本地资源中", { track: mission.track }));
-    const kart = mission.fixedKartId === undefined ? undefined
-      : catalog.karts.find(entry => entry.itemId === mission.fixedKartId);
-    const character = mission.fixedCharId === undefined ? undefined
-      : catalog.characters.find(entry => entry.itemId === mission.fixedCharId);
+    const { kart, character } = fixedEquipment(catalog, mission);
     let ghosts: StoryGhostSource[] = [];
     let rivalTimeMs = 0;
     if (mission.rival) {
@@ -418,7 +503,25 @@ async function startStoryRace(controller: ReadyStoryController, chapter: StoryCh
       ghosts = decoded.sources.map(source => ({ ...source, solid: true }));
       rivalTimeMs = decoded.timeMs;
     }
+    const chase: ChaseRule | undefined = mission.chase && (mission.kind === "Tracing" || mission.kind === "Escape")
+      ? { ...mission.chase, kind: mission.kind, rivalTimeMs } : undefined;
+    const knockout = mission.knockout && new KnockoutRace(mission.knockout, mission.laps);
+    const ai = mission.ai && await createStoryAiRace(library, mission.ai, track.id, mission.laps);
+    if (ai) ghosts = ai.racers.map(r => r.ghost);
+    const cleared = (outcome: StoryRaceOutcome): boolean =>
+      !knockout?.failed && (!ai || (outcome.finished && ai.won(outcome.elapsedMs))) &&
+      storyStepResult(mission, outcome, rivalTimeMs).cleared;
     if (stale(controller, started)) return;
+    const account = activeBrowserSession();
+    const run = account && await beginStory(account,chapter.id,step.id,track.id);
+    if (stale(controller, started) || account!==activeBrowserSession()) return;
+    let settlement: Promise<{notice?:string;failed?:boolean}> | undefined;
+    const settle = (elapsedMs:number,laps:number) => {
+      if (settlement || !account || !run) return;
+      settlement=finishStory(account,{key:run.key,track:run.track,laps,elapsedMs:Math.round(elapsedMs)})
+        .then(result=>({notice:result.first&&result.reward?"首次通关奖励  "+result.reward:undefined}),
+          e=>({notice:storyError(e),failed:true}));
+    };
     const restore = (): void => {
       host.setSelection(previous);
       host.setReadyOptions(previousOptions);
@@ -433,16 +536,26 @@ async function startStoryRace(controller: ReadyStoryController, chapter: StoryCh
         vehicleSystemKey: kart.systemKey } : {}),
       ...(character ? { characterPath: character.path, characterItemId: character.itemId } : {}),
       story: {
-        ghosts, laps: mission.laps, restore,
-        judge: (elapsedMs: number) =>
-          storyStepResult(mission, { finished: true, elapsedMs }, rivalTimeMs).cleared,
+        ghosts, laps: mission.laps, restore, chase, knockout, course: mission.course,
+        timeLimitMs: mission.timeLimitMs,
+        ...(ai ? { license: ai.spec } : {}),
+        judge: (elapsedMs: number) => cleared({ finished: true, elapsedMs }),
+        onClear: settle,
         onReturn: (outcome: StoryRaceOutcome) => {
-          const result = storyStepResult(mission, outcome, rivalTimeMs);
-          if (result.cleared)
+          const success = cleared(outcome);
+          if (success && !account)
             saveStoryProgress(clearStoryStep(loadStoryProgress(), chapter.name, step.id));
-          // The finish line already showed the release mission result.
-          void returnToStory(controller, chapter.name, undefined,
-            result.cleared ? step.extraScene : undefined);
+          if (success && !settlement) settle(outcome.elapsedMs, mission.kind==="Tracing"?0:mission.laps);
+          void (async () => {
+            const result = await settlement;
+            if (account !== activeBrowserSession()) return;
+            if (result?.notice && step.extraScene && !result.failed) {
+              const { showGameToast } = await import("../ui/game-popups");
+              showGameToast(result.notice);
+            }
+            await returnToStory(controller, chapter.name, result?.failed || !step.extraScene ? result?.notice : undefined,
+              success && !result?.failed ? step.extraScene : undefined);
+          })().catch(error=>report(controller,error));
         },
       },
     };

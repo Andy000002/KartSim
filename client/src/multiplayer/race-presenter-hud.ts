@@ -4,6 +4,7 @@ import type { BraveHud } from "./brave-hud";
 import type { DeathmatchHud } from "./deathmatch-hud";
 import type { DeathmatchRuntime } from "./deathmatch-runtime";
 import type { Camera } from "three";
+import { onPhone } from "../ui/phone-mark";
 import { sampleWrongWay, type WrongWayPhysics, type WrongWaySample,
   type WrongWayTrack } from "../ui/wrong-way-warning";
 
@@ -21,12 +22,16 @@ const OUT_WITHOUT_PROGRESS: RaceProgress = Object.freeze({ distance: -Number.MAX
 
 export interface RacePresenterHudHost {
   braveHud?: BraveHud;
+  flagHud?: import("./flag-hud").FlagHud;
   deathmatchHud?: DeathmatchHud;
   playerId: unknown;
-  race: { roster: Array<{ playerId: unknown; name: string }>; gameplay?: string };
+  race: { roster: Array<{ playerId: unknown; name: string; device?: string }>; gameplay?: string };
   runtime: RacePresenterItemHudHost["runtime"] & {
+    mapping?: {offsetMs:number};
+    room?: {race?: {flag?: import("./rotation-rules").FlagState}};
     deathmatch?: DeathmatchRuntime;
     local: {
+      flagStart?: unknown;
       resetSuspended?: boolean;
       lifecycle: { state: unknown };
       physics: WrongWayPhysics & {
@@ -59,6 +64,7 @@ export interface RacePresenterHudHost {
   views: Map<unknown, unknown>;
   hud: RacePresenterItemHudHost["hud"] & {
     markerTints(): unknown;
+    setFlagMarker?(f:import("./rotation-rules").FlagState, local: string):void;
     startTeamBoostGaugeFull(): void;
     update(local: unknown, nowMs: number,
       remotePoses: unknown[], board: RaceRankBoard): void;
@@ -129,17 +135,32 @@ export function finishRacePresenterFrame(host: RacePresenterHudHost,
   let board = progressBoard ?? dependencies.rankFallback(race.roster,
     playerId, hud.markerTints(), id => remotes.rankDisconnected(id)
       ? undefined : runtime.latencyMs(id));
+  const flag = runtime.room?.race?.flag;
+  if (host.flagHud && flag) {
+    const serverTime=nowMs+(runtime.mapping?.offsetMs ?? 0);
+    const self=String(playerId);
+    const remaining=Math.max(0,Math.min(flag.overtime?60000:180000,(runtime.finishDeadline ?? nowMs+180000)-nowMs));
+    host.flagHud.update(flag,{now:nowMs,serverTime,self,remaining,team:host.flagHud.team,camera:host.camera as Camera,
+      pose: id=>id===self && physics.body.position ? {position:physics.body.position,forward:physics.body.forward}
+        : remotes.hasDeparted(id)?undefined:remotes.copyWebPose?.(id)});
+    hud.setFlagMarker?.(flag,self);
+    board=host.flagHud.rank(board, flag, serverTime);
+  }
   const results = runtime.resultSnapshot();
   if (results) board = dependencies.rankWithResults(board, results);
+  // Not in the release: racers at a phone, whose names get its sign.
+  const phones = new Set<unknown>(race.roster.filter(onPhone).map(racer => racer.playerId));
+  const phone = (id: unknown) => phones.has(id) ? { phone: true } : {};
   board = {
     ...board,
     rows: board.rows.map(row => ({
       ...row,
+      ...phone(row.participantId),
       out: host.rankRoster.out(row.participantId),
       disconnected: remotes.rankDisconnected(row.participantId),
     })),
   };
-  host.action2d.setFinishDeadline(!runtime.deathmatch && local.lifecycle.state === dependencies.racingState
+  host.action2d.setFinishDeadline(!runtime.deathmatch && !local.flagStart && local.lifecycle.state === dependencies.racingState
     ? runtime.finishDeadline : undefined);
   host.wrongWay?.update(nowMs, sampleWrongWay(physics, track,
     local.lifecycle.state === dependencies.racingState && !host.warpHudHidden));
@@ -157,8 +178,8 @@ export function finishRacePresenterFrame(host: RacePresenterHudHost,
   if (physics.consumeTeamGaugeFullAnimation()) hud.startTeamBoostGaugeFull();
   feedRacePresenterItemHud(host, nowMs);
   hud.update(local, nowMs, remotePoses, board);
-  if (hud.timeGapEnabled && (host.warpHudHidden || runtime.deathmatch)) hud.hideTimeGap();
-  if (hud.timeGapEnabled && !host.warpHudHidden && !runtime.deathmatch) {
+  if (hud.timeGapEnabled && (host.warpHudHidden || runtime.deathmatch || local.flagStart)) hud.hideTimeGap();
+  if (hud.timeGapEnabled && !host.warpHudHidden && !runtime.deathmatch && !local.flagStart) {
     const finishes = runtime.finishSnapshot();
     hud.updateTimeGap(local, nowMs,
       race.roster.filter(racer => host.views.has(racer.playerId)).map(racer => {
@@ -168,6 +189,7 @@ export function finishRacePresenterFrame(host: RacePresenterHudHost,
         return {
           playerId: racer.playerId,
           name: racer.name,
+          ...phone(racer.playerId),
           progress: finish ? {
             distance: progress?.distance ?? 0,
             lap: progress?.lap ?? 0,

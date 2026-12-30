@@ -78,6 +78,8 @@ test("official tray asset lookup, four-frame variants and labels match release l
       ];
       return { querySelectorAll: () => keys.map(([name, value]) => ({
         getAttribute: (attribute: string) => attribute === "n" ? name : null,
+        children: [{ getAttribute: (attribute: string) =>
+          attribute === "c" ? "cn" : attribute === "v" ? value : null }],
         querySelector: () => ({ getAttribute: (attribute: string) =>
           attribute === "v" ? value : null }),
       })) };

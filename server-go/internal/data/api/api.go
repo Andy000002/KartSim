@@ -93,6 +93,7 @@ type Options struct {
 
 // API serves the public and internal handlers.
 type API struct {
+	aiBoards      aiBoardCache
 	translator    *translation.Client
 	translationMu sync.Mutex
 	store         *store.Store
@@ -335,12 +336,18 @@ func (a *API) PublicHandler() http.Handler {
 	route("GET /api/inventory", a.inventory)
 	route("GET /api/shop/catalog", a.shopCatalog)
 	route("POST /api/shop/purchase", a.purchase)
+	route("GET /api/shop/gifts", a.shopGifts)
+	route("POST /api/shop/gifts/send", a.sendShopGift)
+	route("POST /api/shop/gifts/resolve", a.resolveShopGift)
 	route("GET /api/shop/spend-event", a.shopSpendEvent)
 	route("GET /api/shop/free-coupon", a.shopClaimStatus)
 	route("POST /api/shop/free-coupon/claim", a.shopClaim)
 	route("POST /api/timeattack/settle", a.settleTimeAttack)
 	route("GET /api/timeattack/ranking", a.timeAttackRanking)
 	route("POST /api/timeattack/ranked/enter", a.enterRanked)
+	route("GET /api/timeattack/competitive", a.contestView)
+	route("POST /api/timeattack/competitive/enter", a.contestEnter)
+	route("POST /api/timeattack/competitive/report", a.contestReport)
 	route("GET /api/timeattack/replay", a.timeAttackReplay)
 	route("GET /api/timeattack/missions", a.timeAttackMissions)
 	route("POST /api/timeattack/goals/claim", a.claimTimeAttackGoal)
@@ -406,8 +413,11 @@ func (a *API) PublicHandler() http.Handler {
 	route("GET /api/admin/invites", a.adminInvites)
 	route("GET /api/admin/reward-box", a.adminRewardBoxList)
 
+	route("GET /api/myroom/couple", a.coupleState)
+	route("POST /api/myroom/couple", a.coupleAction)
 	route("GET /api/messenger/state", a.messengerState)
 	route("POST /api/messenger/friends/request", a.friendRequest)
+	route("POST /api/messenger/room-invite", a.roomInvite)
 	route("POST /api/messenger/friends/respond", a.friendRespond)
 	route("POST /api/messenger/friends/cancel", a.friendCancel)
 	route("POST /api/messenger/friends/remove", a.friendRemove)
@@ -440,6 +450,10 @@ func (a *API) PublicHandler() http.Handler {
 	route("POST /api/expedition/tokens", a.expeditionTokens)
 	route("POST /api/expedition/claim", a.claimExpedition)
 	route("GET /api/lottery/items", a.lotteryItems)
+	route("GET /api/lottery/bingo", a.bingoState)
+	route("POST /api/lottery/bingo/draw", a.bingoDraw)
+	route("POST /api/lottery/bingo/select", a.bingoSelect)
+	route("POST /api/lottery/bingo/claim", a.bingoClaim)
 	route("GET /api/lottery/treasure-hunt", a.treasureHuntState)
 	route("POST /api/lottery/treasure-hunt/draw", a.treasureHuntDraw)
 	route("GET /api/lottery/gacha", a.gachaList)
@@ -475,6 +489,15 @@ func (a *API) PublicHandler() http.Handler {
 	route("POST /api/reward-box/claim", a.claimRewardBox)
 	route("POST /api/admin/reward-box", a.adminRewardBox)
 	route("GET /api/quests", a.listQuests)
+	route("GET /api/story", a.storyView)
+	route("POST /api/story/start", a.startStory)
+	route("POST /api/story/finish", a.finishStory)
+	route("GET /api/tier", a.tierView)
+	route("POST /api/tier/claim", a.tierClaim)
+	route("GET /api/garage/disassemble", a.garageInventory)
+	route("GET /api/season", a.seasonView)
+	route("POST /api/season/action", a.seasonAction)
+	route("POST /api/season/pulse", a.seasonPulse)
 	route("GET /api/notices", a.listNotices)
 	route("GET /api/admin/notices", a.adminNotices)
 	route("PUT /api/admin/notices", a.adminSaveNotice)

@@ -57,8 +57,9 @@ function magnificationFilter(filter: number) {
 }
 
 function minificationFilter(filter: number, mipFilter: number) {
-  // 0 (NONE), on nine balloons, head bands and wands, samples like POINT, as for mag.
-  if (filter !== 0 && filter !== 1 && filter !== 2 && filter !== 3)
+  // Some battle accessories leave min unset, like mag.
+  if (filter === 0) filter = 1;
+  if (filter !== 1 && filter !== 2 && filter !== 3)
     throw new Error(`D3DTEXF min ${filter} 尚未映射。`);
   const linear = filter > 1;
   if (mipFilter === 0) return linear ? LinearFilter : NearestFilter;
@@ -108,8 +109,10 @@ export async function loadLegacyTexture(resource: TextureResource,
     } else {
       if (layout.format === RGBA_S3TC_DXT3_Format) visible = hasVisibleTexel(top, "dxt3");
       if (layout.format === RGBA_S3TC_DXT5_Format) visible = hasVisibleTexel(top, "dxt5");
-      const format = layout.format === RGBA_S3TC_DXT1_Format
-        ? RGB_S3TC_DXT1_Format : layout.format;
+      // DDSLoader reports DXT1 without alpha, but its clear texels are the
+      // holes in nets, fences and bushes: as RGB they would be drawn black.
+      const format = layout.format === RGB_S3TC_DXT1_Format
+        ? RGBA_S3TC_DXT1_Format : layout.format;
       texture = new CompressedTexture(layout.mipmaps, layout.width,
         layout.height, format as CompressedPixelFormat, UnsignedByteType);
     }

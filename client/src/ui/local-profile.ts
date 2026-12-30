@@ -57,7 +57,7 @@ const MY_ROOM_DISPLAY_KARTS = 2;
 const MY_ROOM_PASSWORD_LENGTH = 12;
 
 export function defaultMyRoomProfile(): MyRoomProfile {
-  // myRoom.rho/common/myRoomLocale@cn.bml marks environment 16 as the default.
+  // Keep the web lobby's tomb_M01 for new riders. Other themes remain selectable.
   return { environmentId: 16, displayName: "我的小屋", message: "" };
 }
 
@@ -192,7 +192,7 @@ export function validateFavoriteTracks(value: unknown): void {
     throw new Error("本地用户资料的收藏地图必须是最多 50 项的列表。");
   }
   for (const track of value) {
-    validateInteger(track?.themeId, 35, "收藏主题 ID");
+    validateInteger(track?.themeId, 36, "收藏主题 ID");
     validateInteger(track?.trackId, 4294967295, "收藏地图 ID");
   }
 }

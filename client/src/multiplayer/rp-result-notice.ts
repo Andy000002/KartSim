@@ -1,3 +1,6 @@
+import { rpSummary, type Draw } from "./season-rp";
+import effects from "./rp-kart-effects.json";
+import { translateItemName } from "../i18n/item-names";
 import { tr } from "../i18n/locale";
 /** RP draw result window, from asset selection to timed reveal and cleanup. */
 
@@ -10,7 +13,7 @@ interface KartItem { itemId: number; title: string }
 interface EquipmentItem { itemId: number; kind: string; title: string }
 
 interface RpRace {
-  rp?: { draws: Record<string, { kartId: number; flyingPetId: number }> };
+  rp?: { draws: Record<string, Draw> };
   roster: Array<{ playerId: string }>;
 }
 
@@ -38,6 +41,15 @@ interface RpView {
   show(): void;
   hide(): void;
   render(): void;
+  wrapLabel(text: string, width: number, size: number): { lines: string[]; lineHeight: number };
+  paintLabelLines(
+    context: CanvasRenderingContext2D,
+    lines: string[],
+    rectangle: { y: number; [key: string]: unknown },
+    size: number,
+    color: string,
+    lineHeight: number,
+  ): void;
   dispose(): void;
 }
 
@@ -69,6 +81,8 @@ export class RpResultNotice {
   cancel?: () => void;
   disposed = false;
   started = false;
+  private effect = "";
+  private equipment = "";
 
   constructor(readonly lucky: boolean, readonly box: SceneNode,
     readonly sparkle: SceneNode,
@@ -98,13 +112,15 @@ export class RpResultNotice {
       throw new Error(tr("RP 抽取物品缺少精确资源身份。"));
     }
     const definition = dependencies.decorateDefinition(originalDefinition,
-      kart.title, pet?.title ?? tr("无"));
+      translateItemName(kart.title), pet ? translateItemName(pet.title) : tr("无"));
     const resultPanel = definition.children[1]!;
     const box = definition.children[0]!.children[0]!;
     const sparkle = resultPanel.children.find(node =>
       dependencies.nodeName(node) === "당첨")!.children[0]!;
-    const notice = new this(draw.flyingPetId !== 0, box, sparkle, dependencies);
+    const notice = new this(draw.lucky ?? draw.flyingPetId !== 0, box, sparkle, dependencies);
     try {
+      notice.effect = (effects as Record<string, string>)[draw.kartId] ?? "";
+      notice.equipment = [...(pet ? [translateItemName(pet.title)] : []), ...rpSummary(draw)].join("|") || tr("无");
       notice.scene = await dependencies.loadScene(library, definition, kart);
       notice.sound = await dependencies.loadSound(library, audioContext);
       await notice.sound.prepare();
@@ -127,6 +143,32 @@ export class RpResultNotice {
     if (name === "noticeDlg") return { visible: this.phase === "result" };
     if (name === "당첨") return { visible: this.lucky };
     if (name === "꽝") return { visible: !this.lucky };
+    if (name === "카트이름") return { textColor: "black" };
+    if (name === "카트설명" || name === "기타 아이템") {
+      // Only the right column auto-sizes vertically. Use the sibling divider as
+      // its bound, and wrap with the window's own font and line renderer.
+      const other = name === "기타 아이템";
+      const text = other ? this.equipment : this.effect;
+      return {
+        text: "",
+        paint: (
+          ctx: CanvasRenderingContext2D,
+          r: { x: number; y: number; width: number; height: number },
+        ) => {
+          const size = other ? 16 : 14;
+          const max = other ? 140 : r.height;
+          const { lines, lineHeight } = this.view!.wrapLabel(text, r.width, size);
+          if (!lines.length) return;
+          const pitch = Math.min(lineHeight + (other ? 6 : 4), max / lines.length);
+          ctx.save();
+          const scale = Math.min(1, pitch / lineHeight);
+          ctx.translate(r.x, r.y);
+          ctx.scale(1, scale);
+          this.view!.paintLabelLines(ctx, lines, { ...r, x: 0, y: 0 }, size, "black", pitch / scale);
+          ctx.restore();
+        },
+      };
+    }
     if (name === "main") return {
       paint: (canvas: unknown, rect: unknown) =>
         this.scene!.paintKart(canvas, rect, this.now),

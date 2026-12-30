@@ -28,7 +28,7 @@ function integer(raw) {
 }
 
 /**
- * The 49 special items (non-classic destinations of the CN per-kart tables):
+ * The special items (non-classic destinations of the CN per-kart tables):
  * idx, item name, item.rho folder and variant base. Anchors: the probability
  * tables (itemProb_flag, itemProb_aprilFool, the *Changer tables), enchant.xml
  * (fired='2;23;38', transform='6;31'); the rest follow etc_/itemDescList.xml
@@ -88,6 +88,7 @@ export const SPECIAL_ITEMS = [
   { idx: 135, name: "abyssBarricade", folder: "abyssBarricade", base: 0 },
   { idx: 136, name: "pantherRocket", folder: "pantherRocket", base: 0 },
   { idx: 137, name: "talisman", folder: "talisman", base: 0 },
+  { idx: 139, name: "cashPlusRocket", folder: "cashPlusRocket", base: 0 },
 ];
 
 /**
@@ -153,8 +154,7 @@ export function tableProbability(raw) {
  * transformByKart: an item a kart gets from a cube may turn into another.
  * Key (kartId, srcIdx, gitType), a missing gitType counting as no_flag;
  * bossOnly rows (boss races) and rows cancelled to 0/-1 are dropped, and so
- * are rows whose source no item race produces (cloud, rainbowCloud,
- * rollingBomb). Returns [{kart, src, dst, p}] by kart and source.
+ * are rows whose source no item race produces (cloud, rainbowCloud). Returns [{kart, src, dst, p}] by kart and source.
  */
 export function transformRows(baseRoot, regionRoot, index, problem) {
   const gitType = row => row.gitType ?? "no_flag";
@@ -271,6 +271,7 @@ export function trackLevels(root) {
   for (const node of root?.children ?? []) {
     const level = attr(node, "level") === undefined ? 0 : integer(attr(node, "level"));
     if (node.name === "track" && attr(node, "id")) levels.set(attr(node, "id"), level);
+    else if (node.name === "track_crz" && attr(node, "refId")) levels.set(attr(node, "refId") + "__crz", level);
     else if (node.name === "track_rvs" && attr(node, "refId")) levels.set(`${attr(node, "refId")}_rvs`, level);
   }
   return levels;
@@ -338,7 +339,7 @@ export function passiveRows(merged, problem) {
 /**
  * enchantCatalog.xml: what each passive key defends against. Every Tune with
  * EnchanterShield rows gives {group, tune, key?, items (idx), names}, the
- * vs-AI rows (gameType aiGame) left out; names without an idx (rollingBomb…)
+ * vs-AI rows (gameType aiGame) left out; names without an idx
  * are kept in names only.
  */
 export function enchantShields(root, index, problem) {

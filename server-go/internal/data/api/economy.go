@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 
+	"kartsim/internal/data/airuns"
 	"kartsim/internal/data/economy"
 	"kartsim/internal/data/store"
 	"kartsim/internal/data/timeattack"
@@ -44,11 +45,12 @@ func requestID(value string) (string, error) {
 
 // summaryJSON is ECONOMY.md 8 AccountSummary.
 type summaryJSON struct {
-	Account   summaryAccount     `json:"account"`
-	Progress  progressJSON       `json:"progress"`
-	Wallet    store.Wallet       `json:"wallet"`
-	Stats     store.SummaryStats `json:"stats"`
-	Onboarded bool               `json:"onboarded"`
+	Batteries store.BatterySummary `json:"batteries"`
+	Account   summaryAccount       `json:"account"`
+	Progress  progressJSON         `json:"progress"`
+	Wallet    store.Wallet         `json:"wallet"`
+	Stats     store.SummaryStats   `json:"stats"`
+	Onboarded bool                 `json:"onboarded"`
 }
 
 type summaryAccount struct {
@@ -100,8 +102,8 @@ func (a *API) summary(r *http.Request, account store.Account) (summaryJSON, erro
 	return summaryJSON{
 		Account: summaryAccount{Username: loaded.Account.Username, Nickname: loaded.Account.Nickname,
 			Admin: loaded.Account.Admin, CreatedAt: loaded.CreatedAt},
-		Progress:  a.licensed(a.progress(loaded.Exp), loaded.License, loaded.ProUntil),
-		Wallet:    loaded.Wallet,
+		Progress: a.licensed(a.progress(loaded.Exp), loaded.License, loaded.ProUntil),
+		Wallet:   loaded.Wallet, Batteries: loaded.Batteries,
 		Stats:     loaded.Stats,
 		Onboarded: loaded.Onboarded,
 	}, nil
@@ -305,6 +307,21 @@ func (a *API) putAccountProfile(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	if err := a.store.SaveAccountProfile(ctx, account.ID, doc, a.nowMillis()); err != nil {
+		if err == store.ErrGarageOwnership {
+			equipment, e := parseEquipment(fields["equipment"])
+			if e != nil {
+				return errInvalidEquipment
+			}
+			items, e := equipment.items()
+			if e != nil {
+				return errInvalidEquipment
+			}
+			missing, _, e := a.missingItems(ctx, account.ID, items)
+			if e != nil {
+				return e
+			}
+			return writeItemNotOwned(w, missing)
+		}
 		return err
 	}
 	a.rooms.RefreshOwner(account.ID) // room settings and looks live in the profile
@@ -496,6 +513,7 @@ func (a *API) settleTimeAttack(w http.ResponseWriter, r *http.Request) error {
 		CrashCount   int                  `json:"crashCount"`
 		BoosterCount int                  `json:"boosterCount"`
 		Replay       string               `json:"replay"`
+		StartSlot    int                  `json:"startSlot"`
 	}
 	if err := decodeJSON(w, r, &request); err != nil {
 		return err
@@ -515,7 +533,7 @@ func (a *API) settleTimeAttack(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	switch request.Mode {
-	case "", timeattack.ModePractice, timeattack.ModeRanked:
+	case "", timeattack.ModePractice, timeattack.ModeRanked, timeattack.ModeCompetitive:
 	default:
 		return errInvalidRequest
 	}
@@ -529,9 +547,16 @@ func (a *API) settleTimeAttack(w http.ResponseWriter, r *http.Request) error {
 		return errInvalidRequest
 	}
 	var replay []byte
-	if request.Mode == timeattack.ModeRanked {
+	if request.Mode == timeattack.ModeRanked || request.Mode == timeattack.ModeCompetitive {
 		if replay, err = decodeReplay(request.Replay); err != nil {
 			return err
+		}
+		if request.Mode == timeattack.ModeCompetitive {
+			elapsed := int(*request.ElapsedMs)
+			config := airuns.Config{KartID: request.Kart.ItemID, Speed: request.Speed, TrackID: request.TrackID, StartSlot: request.StartSlot}
+			if elapsed > airuns.MaxDurationMs || config.StartSlot < 0 || config.StartSlot > 8 || airuns.ValidateReplay(replay, config, elapsed, elapsed) != nil {
+				return errInvalidReplay
+			}
 		}
 	}
 	if err := a.accountWrite(r.Context(), account.ID); err != nil {

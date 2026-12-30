@@ -35,7 +35,7 @@ func TestSpeedRandomPools(t *testing.T) {
 		r := &room{gameplay: "ordinary", randomTrackCode: &code}
 		for range 400 {
 			id := l.chooseTrack(r)
-			if !slices.Contains(speedTrackPools[code], id) || !identifierPattern.MatchString(id) {
+			if !slices.Contains(speedRandomTracks[code], id) || !identifierPattern.MatchString(id) {
 				t.Fatalf("code %d drew %q", code, id)
 			}
 			seen[id] = true

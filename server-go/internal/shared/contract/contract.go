@@ -42,10 +42,18 @@ const (
 // ("city:<line>").
 const CityRoomPrefix = "city:"
 
+// Device types for the admin console's online list.
+const (
+	DeviceMobile  = "mobile"
+	DeviceDesktop = "desktop"
+)
+
 // OnlinePlayer is one hello'd WebSocket session on a game node.
 type OnlinePlayer struct {
 	PlayerID string `json:"playerId"`
 	Name     string `json:"name"`
+	// Device is a display hint for this connection, absent on older nodes.
+	Device string `json:"device,omitempty"`
 	// Room is the name of the room the player is in, or CityRoomPrefix and
 	// the line in the 卡丁城; absent in the lobby and from older nodes. The
 	// admin console shows it and the global lobby counts the city players
@@ -177,6 +185,8 @@ const (
 // RoomState is a waiting room as it moves between the global lobby and a
 // game node: the room's settings and members without the race.
 type RoomState struct {
+	TierSeason      int             `json:"tierSeason,omitempty"`
+	TierAt          int64           `json:"tierAt,omitempty"`
 	RoomID          string          `json:"roomId"`
 	Name            string          `json:"name"`
 	Password        string          `json:"password,omitempty"`
@@ -209,6 +219,7 @@ type RoomMember struct {
 	Team      int             `json:"team,omitempty"`
 	Equipment json.RawMessage `json:"equipment,omitempty"`
 	Initial   *string         `json:"initial,omitempty"`
+	Device    string          `json:"device,omitempty"` // DeviceMobile or ""
 	Changing  bool            `json:"changing,omitempty"`
 }
 
@@ -309,12 +320,17 @@ const (
 
 // RaceResult is one ranked racer of a finished race.
 type RaceResult struct {
-	PlayerID  string `json:"playerId"`
-	AccountID string `json:"accountId,omitempty"`
-	Name      string `json:"name"`
-	Rank      int    `json:"rank"`
-	ElapsedMs *int   `json:"elapsedMs"`
-	Points    int    `json:"points"`
+	Left       bool   `json:"left,omitempty"`
+	Boosts     int    `json:"boosts,omitempty"`
+	WaterUses  int    `json:"waterUses,omitempty"`
+	WaterHits  int    `json:"waterHits,omitempty"`
+	RocketHits int    `json:"rocketHits,omitempty"`
+	PlayerID   string `json:"playerId"`
+	AccountID  string `json:"accountId,omitempty"`
+	Name       string `json:"name"`
+	Rank       int    `json:"rank"`
+	ElapsedMs  *int   `json:"elapsedMs"`
+	Points     int    `json:"points"`
 	// DistanceMeters is how far along the track the racer got: the
 	// furthest route progress its motion frames reported while racing,
 	// bounded by the time since the start (the distance careers).

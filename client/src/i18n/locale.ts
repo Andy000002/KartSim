@@ -7,6 +7,7 @@ import { singlePlayerTranslations } from "./catalogs/single-player";
 import { cityTranslations } from "./catalogs/city";
 import { editorTranslations } from "./catalogs/editor";
 import { accountTranslations } from "./catalogs/account";
+import { bingoTranslations } from "./catalogs/bingo";
 
 export type GameLocale = "zh-CN" | "en" | "ko";
 
@@ -38,6 +39,7 @@ export function setGameLocale(locale: GameLocale): void {
 
 const translations: Record<string, readonly [string, string]> = {
   ...accountTranslations,
+  ...bingoTranslations,
   ...lobbyTranslations,
   ...taskbarTranslations,
   ...resourcesSettingsTranslations,
@@ -46,6 +48,13 @@ const translations: Record<string, readonly [string, string]> = {
   ...editorTranslations,
   ...cityTranslations,
   ...singlePlayerTranslations,
+  "在线有礼": ["Playtime Rewards", "접속 보상"],
+  "繁荣兑换所": ["Boomhill Exchange", "붐힐 교환소"],
+  "游戏即将开始，稍等一下哦~。": ["The race will start shortly.", "잠시 후 게임이 시작됩니다."],
+  "累计在线活动": ["Playtime", "접속 시간"],
+  "熊猫主题": ["Panda theme", "판다 테마"],
+  "活动公告": ["Event Notice", "이벤트 안내"],
+  "切换语言后将重新加载游戏。": ["The game will reload after changing language.", "언어를 변경하면 게임이 다시 로드됩니다."],
   "语言": ["Language", "언어"], "中文": ["Chinese", "중국어"],
   "英文": ["English", "영어"], "韩文": ["Korean", "한국어"],
   "跑跑卡丁车 · 账号登录": ["KartRider · Sign in", "카트라이더 · 로그인"],
@@ -155,6 +164,9 @@ export function resourceText<T>(entries: readonly T[], attribute: (entry: T, nam
   }
   return undefined;
 }
+
+/** The game is fixed to Chinese, so the pages have no picker to show. */
+export function showLanguagePicker(_doc: Document | undefined, _visible: boolean): void {}
 
 /** The game is fixed to Chinese: no picker, and a language saved earlier is reset once. */
 export function installFixedLanguage(doc: Document = document): void {

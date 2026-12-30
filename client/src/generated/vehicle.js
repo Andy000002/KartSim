@@ -1,3 +1,7 @@
+import { FlagModels } from "../multiplayer/flag-models.ts";
+import { specialMode, isDuo, isFlag, duoColors, teamNumber, validDuoRace, validFlagState } from "../multiplayer/rotation-rules.ts";
+import { timeAttackTrackCatalogAll as allArenaChoices } from "../resources/track-catalog.ts";
+import { assertTierRace } from "../multiplayer/tier-rules.ts";
 import { validateDeathmatchRace } from "../multiplayer/deathmatch-validation.ts";
 import { deathmatchTrackCatalog } from "../resources/track-catalog.ts";
 import { braveRouteSelection } from "../multiplayer/brave-route.ts";
@@ -39,8 +43,8 @@ import { findTrackChoice } from "../resources/track-duplicates.ts";
 import { isItemRaceRoom, loadItemGameTrackSources, loadItemRaceFields } from "../item/item-race-map.ts";
 import { loadItemRacePresenter } from "../item/item-race-presenter.ts"; // item-mode(fx)
 import { loadHazardTraps } from "../item/hazard-traps.ts"; // speed hazard traps
-import { itemRaceVehicleSpec } from "../physics/item-race-tuning.ts"; // item-mode(p3p)
 import { refreshVehicleDisplaySettings } from "../resources/vehicle-display-settings.ts";
+import { itemRaceVehicleSpec } from "../physics/item-race-tuning.ts"; // item-mode(p3p)
 import { cityTrackChoice, isCityRace } from "../city/city-track.ts"; // city
 import { KartAudioRuntime, loadKartAudio, decodeMotorAudio, parseRoadSoundConfig } from "../vehicle/kart-audio-runtime.ts";
 import { loadCharacterAsset } from "../vehicle/load-character-asset.ts";
@@ -796,7 +800,7 @@ function D10(n) {
           ),
           i = n.files.filter(
             (r) =>
-              r.sourceName === "character_.rho" && r.name === "costumeSet.bml",
+              ["character_.rho", "season_costumes.rho"].includes(r.sourceName) && r.name === "costumeSet.bml",
           );
         if (t.length !== 1 || i.length !== 1)
           throw new Error(
@@ -2063,8 +2067,7 @@ class rv {
         (r.scale = W0(r.scale + i)));
   }
   emit(e) {
-    (this.kartObject.updateMatrixWorld(!0),
-      this.kartObject.getWorldQuaternion(this.kartQuaternion));
+    this.kartObject.getWorldQuaternion(this.kartQuaternion); // race-fps
     const t = this.vehicleDirection.set(W0(e.x), W0(e.y), W0(e.z)),
       i = W0(t.length());
     Uh(t.normalize());
@@ -5756,21 +5759,12 @@ function a40(n) {
 function h6(n, e, t, body) {
   const pc = finalizePcVehicleSpeed(n, e, t);
   if (pc) return pc;
-  const i = r7(e, t),
-    r = i.fields,
-    s = k20,
-    o = { ...n };
+  const i = r7(e, t), r = i.fields, s = k20, o = { ...n };
   for (const a of c40) {
-    if (a === "driftMaxGauge" && i.driftMaxGaugeFromSpeedTypeOnly) {
-      o.driftMaxGauge = Lo;
-      continue;
-    }
-    if ((a === "normalBoosterTime" || a === "teamBoosterTime") && r[a] === qn) {
-      o[a] = qn;
-      continue;
-    }
+    if (a === "driftMaxGauge" && i.driftMaxGaugeFromSpeedTypeOnly) { o.driftMaxGauge = Lo; continue; }
+    if ((a === "normalBoosterTime" || a === "teamBoosterTime") && r[a] === qn) { o[a] = qn; continue; }
     const c = r[a] - s[a];
-    c !== 0 && (o[a] = Math.fround(o[a] + c));
+    if (c !== 0) o[a] = Math.fround(o[a] + c);
   }
   return body ? speedLevelStartForces(o, body, e, t) : o;
 }
@@ -5823,9 +5817,9 @@ function d40(n, e) {
     throw new Error("该频道的赛事规则尚未准入普通多人比赛。");
   return Object.freeze({
     name: e.channelName,
-    gameType: o.gameType,
+    gameType: specialMode(e.gameplay)?.gameType ?? o.gameType,
     grandprixId: 0,
-    tierSeasonId: 0,
+    tierSeasonId: e.tierSeason ?? 0,
     progressInvalidation: !1,
     adjustCollision: a !== "false",
   });
@@ -5857,32 +5851,27 @@ async function g40(n, e) {
   return d40(await t[0].bytes(), e);
 }
 
-function m40(n, e) {
-  if (!n.linkCharacterId) return;
-  if (
-    { 837: 116, 838: 117, 843: 124, 845: 128 }[n.itemId ?? 0] !==
-      n.linkCharacterId ||
-    n.engineGrade !== 5 ||
-    n.alwaysLinkCharacter !== !1 ||
-    n.hideChar !== !1 ||
-    n.characterAniType !== 0
-  )
-    throw new Error("该联动角色车型尚未完成多人比赛与领奖验证。");
-  if (
-    [8, 9, 11, 12, 16, 17, 21, 26, 52].some((i) => e.equipment.itemIds[i] !== 0)
-  )
-    throw new Error(
-      "Transformer 多人基础装配需先卸下眼镜、气球、头饰、耳机、左右手饰、宠物、炫光和飞宠。",
-    );
+// Karts with their own rider (Transformers, 纳克鲁斯, 月饼…): the release only let
+// four of them into a multiplayer race and stopped the race for the whole room
+// otherwise. All of them race alone already, so they race here too, without
+// the rider's accessories: their rider has no place for them.
+function linkedRiderProfile(n, e) {
+  if (!n.linkCharacterId) return e;
+  const itemIds = { ...e.equipment.itemIds };
+  for (const i of [8, 9, 11, 12, 16, 17, 21]) itemIds[i] = 0;
+  return { ...e, equipment: { ...e.equipment, itemIds } };
 }
 
 function w40(n, e) {
   if (G2(n) === "brave" ? !isBraveRaceRules(e.brave) || !sameBraveRaceRules(e.brave, n.race?.brave) || !isBraveRoster(e.roster) || e.trackId !== "village_R07" : e.brave !== void 0)
     throw new Error("勇者模式冻结参数无效。");
   validateDeathmatchRace(n, e); // deathmatch(frozen-race)
+  assertTierRace(n,e);
+  const special = specialMode(n.gameplay);
+  if(special && (special.team !== (n.mode === "team") || (isDuo(n.gameplay) && !validDuoRace(e)) || (isFlag(n.gameplay) && !validFlagState(e.flag,n.gameplay,new Set(e.roster.map(x=>x.playerId))))))throw Error("本局队伍或夺旗规则无效。");
   if (
     (MI(G2(n)),
-    G2(n) === "rp"
+    ["rp","rpItem","rpSpeed"].includes(G2(n))
       ? !ba(
           e.rp,
           e.roster.map((r) => r.playerId),
@@ -5913,7 +5902,7 @@ function w40(n, e) {
   )
     throw new Error("LTE Web试玩冻结参数无效。");
   if ( // item-mode(lobby)
-    G2(n) === "item"
+    isItemRaceRoom(n)
       ? !isItemRaceRules(e.item, n.mode === "team") ||
         !sameItemRaceRules(e.item, n.race?.item)
       : e.item !== void 0
@@ -5936,7 +5925,7 @@ function w40(n, e) {
   )
     throw new Error("挡人比赛冻结参数无效。");
   if (
-    (n.mode === "team" &&
+    (n.mode === "team" && !isDuo(n.gameplay) &&
       e.roster.length > 1 && // a host may start alone
       ![1, 2].every((r) => e.roster.some((s) => s.team === r))) ||
     n.resourceVersion !== "p3553" ||
@@ -5959,7 +5948,7 @@ function w40(n, e) {
       !r.equipment ||
       (n.mode === "individual"
         ? r.team !== null
-        : r.team !== 1 && r.team !== 2) ||
+        : !teamNumber(r.team,isDuo(n.gameplay))) ||
       t.has(r.playerId) ||
       i.has(r.slot) ||
       !Number.isInteger(r.slot) ||
@@ -6062,7 +6051,8 @@ async function A40(n, e, t, i, r, s) {
         ? Cw(g)
         : G2(e) === "lte"
           ? r20(g)
-          : G2(e) === "item" // item-mode(lobby)
+          : isFlag(e.gameplay) ? allArenaChoices(g)
+          : isItemRaceRoom(e) // item-mode(lobby)
             ? itemTrackCatalog(g)
             : G2(e) === "deathmatch" // deathmatch(arenas)
               ? deathmatchTrackCatalog(g)
@@ -6072,7 +6062,7 @@ async function A40(n, e, t, i, r, s) {
   w();
   const E = findTrackChoice(x, t.trackId) ?? cityTrackChoice(g, t.trackId); // city
   if (!E) throw new Error("本局赛道不在当前资源目录中。");
-  const _ = new ul(rd(n, h[0])),
+  const _ = new ul({ ...rd(n, h[0]), mapLoadSignal: s }),
     C = await (
       G2(e) === "lte"
         ? _.loadMultiplayerMap(E.path, E.id, "lte")
@@ -6105,6 +6095,8 @@ async function A40(n, e, t, i, r, s) {
       ? await jw.load(g, C.lteCoinSource, C.environment, C.stageBinding, i)
       : void 0;
     (D && S.push(() => D.dispose()), w());
+    const flagModels = t.flag ? await FlagModels.load(g,C,i,itemPresenterOps,t.flag.gameType===7) : undefined;
+    if(flagModels)S.push(()=>flagModels.dispose());
     const itemRaceFields = await loadItemRaceFields(g, C, i, itemWorldFieldOps);
     (itemRaceFields && S.push(() => itemRaceFields.dispose()), w());
     const itemPresenter = itemRaceFields // item-mode(fx)
@@ -6132,10 +6124,19 @@ async function A40(n, e, t, i, r, s) {
     (q && S.push(() => q.dispose()), w());
     const e0 = await wv.load(g, i);
     (S.push(() => e0.dispose()), w());
-    const Q = e.mode === "team" || t.roadblock ? await fa(g) : void 0,
+    const Q = isDuo(e.gameplay) ? duoColors : e.mode === "team" || t.roadblock ? await fa(g) : void 0,
       U = await MZ(g, e.speed);
     const loadRosterEntry = async (F, entry) => { // city: also adds 卡丁城 members later
       const P2 = [];
+      const dispose = () => { P2.splice(0).forEach(release => release()); };
+      try {
+        return await buildRosterEntry(F, entry, P2, dispose);
+      } catch (error) {
+        dispose();
+        throw error;
+      }
+    };
+    const buildRosterEntry = async (F, entry, P2, dispose) => {
       const z = F.playerId === r.playerId,
         Y = u.competition && !z ? zQ(entry, v) : entry,
         X = F.playerId === t.roadblock?.runnerId,
@@ -6198,8 +6199,7 @@ async function A40(n, e, t, i, r, s) {
       e.speed === 4 && (E0 = { ...E0, driftMaxGauge: Lo });
       E0 = itemRaceVehicleSpec(E0, vI(SX(e)), R2, r0.itemIds[52]); // item-mode(p3p)
       const f2 = G20(l0, j.engineGrade, z && !X && !t.rp ? a : void 0),
-        O2 = c ? jM(f2, z, F0) : f2;
-      m40(j, O2);
+        O2 = linkedRiderProfile(j, c ? jM(f2, z, F0) : f2);
       const B = new ul(rd(n, O2)),
         R = await B.loadVehicleAsset(
           j.path,
@@ -6251,10 +6251,10 @@ async function A40(n, e, t, i, r, s) {
       (P2.push(() => {
         (c0.ordinary?.scene.dispose(), c0.linked?.scene.dispose());
       }),
-        S.push(() => P2.forEach((f2x) => f2x())),
         w(),
+        S.push(dispose),
         L.push({
-          dispose: () => { P2.splice(0).forEach((f2x) => f2x()); }, // city
+          dispose,
           characterDyeId: o0,
           playerId: F.playerId,
           slot: F.slot,
@@ -6277,6 +6277,7 @@ async function A40(n, e, t, i, r, s) {
       rp: t.rp ? mI(t.rp) : void 0,
       lteCoins: D,
       itemCatalog: itemRaceFields?.catalog,
+      flagModels,
       itemCubes: itemRaceFields?.cubes,
       itemHazards: itemRaceFields?.hazards,
       itemPresenter: itemPresenter ?? hazardTraps?.presenter, // item-mode(fx); speed hazard traps
@@ -6288,6 +6289,7 @@ async function A40(n, e, t, i, r, s) {
       xmasHud: xmasHudOption && C.data.xmas === !0,
       competition: u.competition,
       mode: e.mode,
+      gameplay: G2(e),
       drivingMode: vI(SX(e)),
       speed: e.speed,
       roomId: e.roomId,

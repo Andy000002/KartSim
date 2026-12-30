@@ -99,7 +99,7 @@ var playerIDPattern = regexp.MustCompile(`^[A-Za-z0-9-]{1,64}$`)
 // exportRoom is r without its race, for the other side.
 func exportRoom(r *room) contract.RoomState {
 	state := contract.RoomState{
-		RoomID: r.id, Name: r.name, Password: r.password, Mode: r.mode, ChannelName: r.channelName,
+		TierSeason: r.tierSeason, TierAt: r.tierAt, RoomID: r.id, Name: r.name, Password: r.password, Mode: r.mode, ChannelName: r.channelName,
 		Gameplay: r.gameplay, ResourceVersion: r.resourceVersion, Capacity: r.capacity, Speed: r.speed,
 		HostID: r.hostID, TrackID: r.trackID, RandomTrackCode: r.randomTrackCode, Revision: r.revision,
 		RaceError: r.raceError, RandomTeam: r.randomTeam, ChatSequence: r.chatSequence,
@@ -111,7 +111,7 @@ func exportRoom(r *room) contract.RoomState {
 	for _, m := range r.members {
 		state.Members = append(state.Members, contract.RoomMember{
 			PlayerID: m.playerID, Name: m.name, AccountID: m.accountID, GM: m.gm, Slot: m.slot, Ready: m.ready,
-			Team: m.team, Equipment: m.equipment, Initial: m.initial, Changing: m.changing})
+			Team: m.team, Equipment: m.equipment, Initial: m.initial, Device: m.device, Changing: m.changing})
 	}
 	return state
 }
@@ -123,6 +123,7 @@ func importRoom(state contract.RoomState) (*room, error) {
 	}
 	r := newRoom(state.RoomID, state.Name, state.Password, state.Mode, state.ChannelName, state.Gameplay,
 		state.ResourceVersion, state.Capacity, state.Speed, state.HostID)
+	r.tierSeason, r.tierAt = state.TierSeason, state.TierAt
 	r.trackID, r.randomTrackCode, r.revision = state.TrackID, state.RandomTrackCode, state.Revision
 	r.raceError, r.randomTeam, r.chatSequence = state.RaceError, state.RandomTeam, state.ChatSequence
 	r.closedSlots = append([]int(nil), state.ClosedSlots...)
@@ -138,7 +139,7 @@ func importRoom(state contract.RoomState) (*room, error) {
 	for _, m := range state.Members {
 		r.members = append(r.members, &member{playerID: m.PlayerID, name: m.Name, accountID: m.AccountID, gm: m.GM,
 			slot: m.Slot, ready: m.Ready, team: m.Team, equipment: m.Equipment, initial: m.Initial,
-			changing: m.Changing})
+			device: m.Device, changing: m.Changing})
 	}
 	if r.member(r.hostID) == nil {
 		r.hostID = r.members[0].playerID
@@ -158,7 +159,7 @@ func (l *Lobby) handOff(c *Client, r *room, check *ownershipCheck) (obj, error) 
 	// The node goes on from this revision, so its snapshots supersede the
 	// start reply.
 	handoff := contract.RoomHandoff{HandoffID: handoffID, Room: exportRoom(r)}
-	if check != nil && len(check.changers) > 0 && r.gameplay == "item" {
+	if check != nil && len(check.changers) > 0 && itemGameplay(r.gameplay) {
 		handoff.Changers = map[string]contract.Changers{}
 		for account, changers := range check.changers {
 			handoff.Changers[account] = contract.Changers{Slot: changers.Slot, Item: changers.Item}
@@ -295,13 +296,7 @@ func reseat(r *room) {
 
 // freeSlot is availableSlot over the seats in taken.
 func freeSlot(r *room, team int, taken map[int]bool) int {
-	size, first := r.capacity, 0
-	if r.mode == "team" {
-		size = r.capacity / 2
-		if team == 2 {
-			first = 4
-		}
-	}
+	first, size := seatRange(r, team)
 	for slot := first; slot < first+size; slot++ {
 		if !taken[slot] && !slices.Contains(r.closedSlots, slot) {
 			return slot
@@ -432,6 +427,9 @@ func (l *Lobby) importHandoff(handoff contract.RoomHandoff) error {
 	if err != nil {
 		return fail(http.StatusBadGateway, "INVALID_HANDOFF")
 	}
+	if !validTierRoom(r) {
+		return fail(http.StatusBadGateway, "INVALID_HANDOFF")
+	}
 	if err := validateBraveStart(r); err != nil {
 		return fail(http.StatusBadGateway, "INVALID_HANDOFF")
 	}
@@ -472,6 +470,7 @@ func (l *Lobby) attachRacer(c *Client, handoffID string) ([]byte, error) {
 	c.roomID = r.id
 	c.equipment = m.equipment
 	c.initial = m.initial
+	c.device = m.device
 	return encode(l.roomReplyFor(r, c.playerID)), nil
 }
 

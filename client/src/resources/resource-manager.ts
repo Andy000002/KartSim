@@ -22,6 +22,7 @@ import { isPrefetchStore, prefetchStartupReads } from "./startup-reads";
 
 /** What the manager needs of the container store. */
 export interface ResourceStoreApi {
+  readonly canPersist?: boolean;
   list(): readonly ResourceFileSpec[];
   ensure(name: string, options?: { background?: boolean }): Promise<unknown>;
   /** Stops background downloads in flight; they reject with DownloadPausedError and resume later. */
@@ -82,8 +83,13 @@ export interface FeatureNeed {
 export const FEATURES: Readonly<Record<string, FeatureNeed>> = {
   myroom: { title: "小屋", required: ["myRoom.rho", "stage_myRoom.rho", "theme_village.rho"],
     background: ["myroom"] },
+  couple: { title: "情侣", required: ["dialog2_couple.rho", "stuff.rho"], background: [] },
+  gift: { title: "礼物箱", required: ["stage_giftBox.rho", "dialog2_giveGift.rho", "dialog2_giveGiftConfirm.rho", "stage_mqShop.rho"],
+    background: [] },
   shop: { title: "商城", required: ["stage_mqShop.rho", "dialog2_buyItem.rho", "stuff2_slotBG.rho"],
     background: ["shop", "karts"] },
+  disassemble: { title: "分解", required: ["stage_disassemble.rho", "stage_garageX.rho", "gui_windowTemplate.rho", "stuff2_parts.rho", "dialog.rho"],
+    background: [] },
   garage: { title: "车库", required: ["stage_garageX.rho", "stage_tuning.rho", "stage_kartune.rho"],
     background: ["garage"] },
   multiplayer: { title: "多人游戏", required: ["stage_mqReady.rho", "stage_globalChatSystem.rho",
@@ -94,6 +100,18 @@ export const FEATURES: Readonly<Record<string, FeatureNeed>> = {
     background: ["race"] },
   club: { title: "俱乐部", required: ["stage_clubMain.rho", "stage_clubList.rho"], background: ["club"] },
   lottery: { title: "活动", required: ["stage_treasureHunt.rho", "stage_gachaUse.rho"],
+    background: ["activities"] },
+  tier: { title: "等级赛", required: ["stage_mqTierMatchingReady.rho", "dialog2_tierMatchingRewardInfo.rho",
+    "dialog2_tierMatchingResultReward.rho", "dialog2_tierMatchingTopRank.rho", "dialog2_selectTrackEx.rho"],
+    background: ["multiplayer", "race"] },
+  competitive: { title: "竞争排位赛", required: ["stage_timeAttackCompetitiveReady.rho", "dialog2_timeAttackCompetitive.rho","dialog2_selectTrackEx.rho"],
+    background: ["race"] },
+  battle: { title: "挑战赛", required: ["stage_battleReady.rho", "stage_gameReady.rho", "dialog.rho"],
+    background: ["race"] },
+  season: { title: "活动", required: ["stage_kartPass.rho", "stage_blockCatch.rho","stage_boomhillExchange.rho",
+    "dialog.rho","dialog2_boomhillExchangeItem.rho"],
+    background: ["activities"] },
+  bingo: { title: "BINGO2", required: ["dialog.rho", "stage_gachaUse.rho"],
     background: ["activities"] },
 };
 

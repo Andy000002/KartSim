@@ -6,7 +6,8 @@
 import { ItemRaceController, type ItemRaceConnection } from "../item/item-race-controller";
 import type { ItemCatalog } from "../item/item-catalog";
 import type { ItemRacePresenter, ItemPresenterPose } from "../item/item-race-presenter-contract";
-import type { Vec3 } from "../item/item-race-rules";
+import { roadAxis, type Vec3 } from "../item/item-race-rules";
+import { onPhone } from "../ui/phone-mark";
 import { isItemRace } from "./lobby-item-mode";
 
 export interface ActiveItemRaceHost {
@@ -20,7 +21,7 @@ export interface ActiveItemRaceHost {
   local: {
     physics: ConstructorParameters<typeof ItemRaceController>[0]["physics"];
     track?: { sampleRoute?(vehicle: unknown, lookahead: number):
-      { sampled: boolean; point?: Vec3 } };
+      { sampled: boolean; point?: Vec3; direction?: Vec3; up?: Vec3 } };
     itemRacing(): boolean;
     itemSuspended(): boolean;
     items?: unknown;
@@ -43,7 +44,7 @@ export interface ActiveItemRaceHost {
 export interface ItemRaceRoster {
   raceId?: unknown;
   trackId?: unknown;
-  roster: ReadonlyArray<{ playerId: string; name?: string; team?: 1 | 2 | null; equipment?: unknown }>;
+  roster: ReadonlyArray<{ playerId: string; name?: string; team?: 1 | 2 | 3 | 4 | null; equipment?: unknown; device?: string }>;
 }
 
 /** `equipment.itemIds` of a roster entry, if it has one. */
@@ -76,7 +77,7 @@ export function createActiveItemRace(host: ActiveItemRaceHost, race: ItemRaceRos
     roster: race.roster.map(entry => {
       const itemIds = rosterItemIds(entry.equipment);
       return { playerId: entry.playerId, name: entry.name ?? "",
-        team: entry.team === 1 || entry.team === 2 ? entry.team : null,
+        team: entry.team ?? null, ...(onPhone(entry) ? { phone: true } : {}),
         ...(itemIds !== undefined ? { itemIds } : {}) };
     }),
     teamRace: assets.drivingMode?.team === true,
@@ -91,6 +92,10 @@ export function createActiveItemRace(host: ActiveItemRaceHost, race: ItemRaceRos
       routePointAhead: distance => {
         const sample = local.track?.sampleRoute?.(local.physics, distance);
         return sample?.sampled && sample.point ? { ...sample.point } : undefined;
+      },
+      routeAxisAhead: distance => {
+        const sample = local.track?.sampleRoute?.(local.physics, distance);
+        return sample?.sampled && sample.direction && sample.up ? roadAxis(sample.direction, sample.up) : undefined;
       },
     },
     remotes: {

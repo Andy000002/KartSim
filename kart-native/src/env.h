@@ -20,12 +20,18 @@ constexpr int SteerLeft = 0, SteerRight = 1, Forward = 2, Reverse = 3, Drift = 4
 }
 
 struct InputEvent { int action = 0; bool down = false; };
+enum class DrivingInputMode { Player, AiV1 };
 
-struct KartEnv;
+/** What the accumulator reports its effects to: the race (`DrivingInputReporter`). */
+struct CommandSink {
+  virtual void routeEffect(Command command, double direction) = 0;
+ protected:
+  ~CommandSink() = default;
+};
 
 /** input/driving-input.ts DrivingInputAccumulator */
 struct DrivingInputAccumulator {
-  bool leftHeld = false, rightHeld = false, rawDriftHeld = false, derivedDriftHeld = false, driftStartedThisHold = false;
+  bool leftHeld = false, rightHeld = false, rawDriftHeld = false, derivedDriftHeld = false;
   double forwardSource = 0, reverseSource = 0, rawSteer = 0;
   bool swapForwardReverse = false, invertSteering = false;
   int actionMarkerWord = 0;
@@ -33,12 +39,18 @@ struct DrivingInputAccumulator {
   int driftPressCount = 0;
   bool driftReleaseMarker = false;
 
-  void dispatch(const InputEvent* events, int count, KartEnv& env);
+  void dispatch(const InputEvent* events, int count, CommandSink& env, DrivingInputMode mode = DrivingInputMode::Player);
+  /** Lets go of every key; the counters and marks of the drift key stay. */
+  void cancel();
   DrivingInput snapshot() const;
 
  private:
-  void dispatchOne(const InputEvent& event, KartEnv& env);
-  void updateDriftChord(bool pressed, KartEnv& env);
+  bool aiDriftRequested = false;
+  int lastCounter = 0;
+  bool repeatedCountersteer = false;
+  void clearPull() { lastCounter = 0; repeatedCountersteer = false; }
+  void dispatchOne(const InputEvent& event, CommandSink& env, DrivingInputMode mode, bool canSteer);
+  void updateDriftChord(bool pressed, CommandSink& env, DrivingInputMode mode, bool canSteer);
   void setRawSteer(double direction);
 };
 
@@ -49,6 +61,8 @@ struct KartAnimation {
 
   double update(double time, bool charging, double transformTime, double dualMode, double physicsState);
   double enterDualUse();
+  /** updateCurrentState: a frame without a driving sample only lets the running clip go on to the next. */
+  double updateCurrent(double time);
 
  private:
   bool has(double clip) const;
@@ -57,7 +71,7 @@ struct KartAnimation {
 
 struct StepResult { bool wall = false; Done done = Done::Running; double raceMs = 0; };
 
-struct KartEnv {
+struct KartEnv : CommandSink {
   const Scene* scene = nullptr;
   Track track;
   Vehicle v;
@@ -98,7 +112,9 @@ struct KartEnv {
    */
   StepResult stepEdges(const InputEvent* edges, int count, Keys& fileHeld, double& seenRescues);
   /** The input accumulator's reporter (KartEnv.route). */
-  void routeEffect(Command command, double direction);
+  void routeEffect(Command command, double direction) override;
+  /** The time-attack reset: back onto the track at the current section (also the game client's reset key). */
+  void resetFromCurrentSection();
   double displaySpeedKmh() const { return v.runtime.cachedDisplaySpeedKmh; }
 
  private:
@@ -107,7 +123,6 @@ struct KartEnv {
 
   void newVehicle();
   void beginRace();
-  void resetFromCurrentSection();
   bool tapDualBooster(const Keys& keys);
   double commandTime() const;
   void applyKeys(const Keys& keys);

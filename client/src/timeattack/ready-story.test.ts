@@ -21,6 +21,15 @@ test("故事关卡通关判定", () => {
     "任务失败：没有赢过黑妞");
 });
 
+test("名次赛按照先发时差检查过线，追击优先采用比赛中的判定", () => {
+  const rank = mission("KnockOut", { knockout: { type: "rank", startOffsetMs: 2000 } });
+  assert.equal(storyStepResult(rank, { finished: true, elapsedMs: 109_181 }, 111_182).cleared, true);
+  assert.equal(storyStepResult(rank, { finished: true, elapsedMs: 109_182 }, 111_182).cleared, false);
+  const chase = mission("Tracing", { chase: { startOffsetMs: 3000, distanceM: 30 } });
+  for (const cleared of [true, false])
+    assert.equal(storyStepResult(chase, { finished: false, cleared, elapsedMs: 40_000 }, 97_325).cleared, cleared);
+});
+
 test("对手录像从录制时的起跑槽位出发，玩家让到空槽位", () => {
   const stamps = Array.from({ length: 10 }, (_unused, index) => ({ time: index,
     x: 0, y: -index * 10, z: 500, w: 10_000, qx: 0, qy: 0, qz: 0, status: 0 }));
@@ -30,7 +39,7 @@ test("对手录像从录制时的起跑槽位出发，玩家让到空槽位", ()
   const catalog = { karts: [{ itemId: 849, path: "kart" }], characters: [{ itemId: 3, path: "rider" }] };
   const shadow = mission("Shadow", { rival: { ksv: "forest_I01_0", kartId: 849, characterId: 3,
     name: "黑妞" } }) as never;
-  // 129 of the 132 story .ksv files were recorded from slot 0; the rest from slot 1.
+  // A solo rival can also have been recorded in the second slot.
   for (const slot of [0, 1]) {
     const { sources, timeMs } = storyGhostSources(rivalKsv(slot), "forest_I01", shadow, catalog);
     assert.equal(sources[0]!.equipment.startSlot, slot);
@@ -39,6 +48,17 @@ test("对手录像从录制时的起跑槽位出发，玩家让到空槽位", ()
     assert.equal(sources[0]!.equipment.playerName, "黑妞");
     assert.equal(timeMs, 113_550);
   }
+});
+
+test("多人关卡沿用原始场次和公里数格式，通关显示完整目标", () => {
+  assert.equal(storyMissionImage(mission("Multi")), "mq_멀티@zz");
+  const distance = { amount: 27653, target: 50000 };
+  assert.equal(storyMissionText("行驶 50Km %.2fkm / %.2fkm", false, distance),
+    "行驶 50Km 27.65km / 50.00km");
+  assert.equal(storyMissionText("目标 %.1fKm/50Km", true, distance), "目标 50.0Km/50Km");
+  assert.equal(storyMissionText("目标 %d/%d", false, { amount: 4, target: 20 }), "目标 4/20");
+  assert.equal(storyMissionText("多人游戏 %d回/10回", false, { amount: 12, target: 10 }),
+    "多人游戏 10回/10回");
 });
 
 test("任务文字与概要", () => {

@@ -10,7 +10,7 @@
  */
 import type { ItemRaceConnection, ItemRequestAction } from "../item/item-race-controller";
 import type { ItemCatalog, ItemDefinition } from "../item/item-catalog";
-import { clientToThreePoint, distance, threeToClient, type Vec3 } from "../item/item-race-rules";
+import { clientToThreePoint, distance, threeToClient, type HitDecision, type Vec3 } from "../item/item-race-rules";
 import type { ItemChangers, ItemServerEvent } from "../multiplayer/server-events";
 
 const EMPTY = -1;
@@ -39,6 +39,8 @@ export interface LicenseItemAuthorityOptions<Target extends LicenseItemTarget = 
   cubeItem?: number;
   /** nonLimitItem: the slot-0 item comes back after it is used. */
   refill?: boolean;
+  /** Finite copies of the first slot, including the one already loaded. */
+  ammo?: number;
   /** 道具换位卡 / 道具变更卡 counts (-1 unlimited, 0 none). */
   changers?: { slot: number; item: number };
   /** What 道具变更卡 (Z) turns slot 0 into (itemslot1 of a one-slot step). */
@@ -48,6 +50,12 @@ export interface LicenseItemAuthorityOptions<Target extends LicenseItemTarget = 
   /** The local kart (three.js). */
   position(): Vec3;
   targets?: readonly Target[];
+  /** Story duels draw from the chapter pool and can hit a moving, shielded opponent. */
+  draw?(): number;
+  ahead?(first?: boolean): Target | undefined;
+  team?(id: string): number | undefined;
+  protectAllies?(itemId: number): string[];
+  resolveHit?(target: Target, itemId: number): HitDecision;
   /** A target was hit (the mission counts it). */
   onTargetHit?(target: Target, itemId: number): void;
   /** Where a thrown item lands instead of the thrower's point (three.js), if anywhere. */
@@ -56,8 +64,8 @@ export interface LicenseItemAuthorityOptions<Target extends LicenseItemTarget = 
   onRequest?(action: ItemRequestAction, fields: Record<string, unknown>): void;
 }
 
-interface PendingHit { at: number; useId: number; itemId: number; targetIds: string[] }
-interface PendingArea { at: number; useId: number; itemId: number; point: Vec3; radius: number }
+interface PendingHit { from?: string; at: number; useId: number; itemId: number; targetIds: string[] }
+interface PendingArea { from?: string; at: number; until?: number; useId: number; itemId: number; point: Vec3; radius: number }
 
 export class LicenseItemAuthority<Target extends LicenseItemTarget = LicenseItemTarget>
   implements ItemRaceConnection {
@@ -72,13 +80,16 @@ export class LicenseItemAuthority<Target extends LicenseItemTarget = LicenseItem
   private readonly uses = new Map<number, number>();
   private started = false;
   private cubeItem?: number;
+  private remaining = 0;
 
   constructor(readonly options: LicenseItemAuthorityOptions<Target>) {
     this.slots = new Array(Math.max(1, options.capacity)).fill(EMPTY);
     this.changerCards = { ...(options.changers ?? { slot: 0, item: 0 }) };
     this.cubeItem = options.cubeItem;
+    this.remaining = options.ammo ?? 0;
   }
 
+  get remainingAmmo(): number { return this.remaining; }
   get currentSlots(): readonly number[] { return this.slots; }
 
   /** What the item boxes give from now on (连续导弹: the magnet once every board is down). */
@@ -140,7 +151,7 @@ export class LicenseItemAuthority<Target extends LicenseItemTarget = LicenseItem
 
   private cube(cubeId: number): unknown {
     const free = this.slots.indexOf(EMPTY);
-    const itemId = free >= 0 && this.cubeItem !== undefined ? this.cubeItem : null;
+    const itemId = free >= 0 ? this.options.draw?.() ?? this.cubeItem ?? null : null;
     if (itemId !== null) this.slots[free] = itemId;
     if (free === 0 && itemId !== null) this.itemArmed = this.changerCards.item !== 0;
     return this.event({ action: "grant", cubeId, itemId, ...(free < 0 ? { reason: "full" } : {}),
@@ -159,21 +170,27 @@ export class LicenseItemAuthority<Target extends LicenseItemTarget = LicenseItem
     const definition = this.definition(itemId);
     const behaviour = definition.behaviour;
     // Slot 0 leaves; nonLimitItem puts the same item back (导弹练习, 磁铁练习).
-    this.slots = this.options.refill ? [...this.slots] : [...this.slots.slice(1), EMPTY];
+    if (this.remaining > 0) this.remaining--;
+    this.slots = this.options.refill || this.remaining > 0 ? [...this.slots] : [...this.slots.slice(1), EMPTY];
     this.itemArmed = this.slots[0] !== EMPTY && this.itemArmed && this.changerCards.item !== 0;
     const useId = ++this.useId;
     this.uses.set(useId, itemId);
     const now = this.options.now();
     const me = this.options.playerId;
-    const target = typeof fields.targetId === "string"
+    const target = behaviour.target === "first" ? this.options.ahead?.(true)
+      : behaviour.target === "ahead" ? this.options.ahead?.() : typeof fields.targetId === "string"
       ? this.options.targets?.find(entry => entry.id === fields.targetId && entry.alive) : undefined;
     let targets: string[] = [];
     let etaMs = 0;
     switch (behaviour.target) {
       case "self":
-      case "team":
         targets = [me];
         break;
+      case "team":
+        targets = [me, ...(this.options.protectAllies?.(itemId) ?? [])];
+        break;
+      case "first":
+      case "ahead":
       case "locked":
         // No lock: a misfire with no target (TargetAimed).
         if (target) {
@@ -194,7 +211,8 @@ export class LicenseItemAuthority<Target extends LicenseItemTarget = LicenseItem
     if (point && behaviour.family === "waterBomb") {
       const landing = this.options.landing?.(itemId, clientToThreePoint(point));
       if (landing) point = threeToClient(landing);
-      this.areas.push({ at: now + behaviour.delayMs, useId, itemId, point: clientToThreePoint(point),
+      const at = now + behaviour.delayMs;
+      this.areas.push({ at, until: at + (behaviour.lifetimeMs ?? 0), useId, itemId, point: clientToThreePoint(point),
         radius: behaviour.radius ?? 0 });
     }
     return this.event({ action: "used", playerId: me, useId, itemId, targets, startAt: now, etaMs,
@@ -235,7 +253,18 @@ export class LicenseItemAuthority<Target extends LicenseItemTarget = LicenseItem
    * use of `itemId` by `from` (an NPC that is not drawn), arriving after `etaMs`.
    */
   attack(itemId: number, from: string, etaMs: number, extra: Record<string, unknown> = {}): void {
-    this.emit({ action: "used", useId: ++this.useId, itemId, playerId: from,
+    const useId = ++this.useId;
+    if (this.options.team && Array.isArray(extra.targets)) {
+      const ids = extra.targets.filter(id => this.opponents(id, from));
+      if (ids.length) this.hits.push({ from, at: this.options.now() + etaMs, useId, itemId, targetIds: ids });
+      if (extra.point) {
+        const b = this.definition(itemId).behaviour;
+        const at = this.options.now() + b.delayMs;
+        this.areas.push({ from, at, until: at + (b.lifetimeMs ?? 0), useId, itemId,
+          point: clientToThreePoint(extra.point as Vec3), radius: b.radius ?? 0 });
+      }
+    }
+    this.emit({ action: "used", useId, itemId, playerId: from,
       targets: [this.options.playerId], startAt: this.options.now(), etaMs, ...extra });
   }
 
@@ -247,22 +276,31 @@ export class LicenseItemAuthority<Target extends LicenseItemTarget = LicenseItem
       this.hits.splice(index, 1);
       for (const id of hit.targetIds) {
         const target = this.options.targets?.find(entry => entry.id === id);
-        if (target?.alive) this.hitTarget(target, hit.useId, hit.itemId);
+        if (target?.alive && this.opponents(id, hit.from)) this.hitTarget(target, hit.useId, hit.itemId, hit.from);
       }
     }
     for (let index = this.areas.length - 1; index >= 0; index--) {
       const area = this.areas[index]!;
       if (area.at > nowMs) continue;
-      this.areas.splice(index, 1);
-      for (const target of this.options.targets ?? [])
-        if (target.alive && distance(target.ground ?? target.pose.position, area.point) <= area.radius)
-          this.hitTarget(target, area.useId, area.itemId);
+      let hit = false;
+      for (const target of this.options.targets ?? []) {
+        if (target.alive && this.opponents(target.id, area.from) && distance(target.ground ?? target.pose.position, area.point) <= area.radius) {
+          this.hitTarget(target, area.useId, area.itemId, area.from);
+          hit = true;
+        }
+      }
+      // A moving rival may drive into the splash during the rest of Set.life.
+      if (hit || nowMs >= (area.until ?? area.at)) this.areas.splice(index, 1);
     }
   }
 
-  private hitTarget(target: Target, useId: number, itemId: number): void {
-    this.emit({ action: "hit", playerId: target.id, useId, itemId, userId: this.options.playerId,
-      result: "hit" });
-    this.options.onTargetHit?.(target, itemId);
+  private opponents(id: string, from = this.options.playerId): boolean {
+    return !this.options.team || this.options.team(id) !== this.options.team(from);
+  }
+
+  private hitTarget(target: Target, useId: number, itemId: number, from = this.options.playerId): void {
+    const decision = this.options.resolveHit?.(target, itemId) ?? { result: "hit" };
+    this.emit({ action: "hit", playerId: target.id, useId, itemId, userId: from, ...decision });
+    if (decision.result === "hit") this.options.onTargetHit?.(target, itemId);
   }
 }

@@ -1,3 +1,5 @@
+import { characterArchive } from "../resources/character-archive";
+
 export interface CharacterFile {
   containerId: string;
   canonicalPath?: string;
@@ -83,15 +85,7 @@ export async function loadCharacterAsset(
   const library = owner.assetHost.getLibrary();
   if (!library) throw new Error("人物资源库尚未建立。");
   const source = owner.assetHost.requireAsset(path);
-  const files = library.files.filter(file => file.containerId === source.containerId);
-  const localName = (file: CharacterFile): string => {
-    const normalized = (file.canonicalPath ?? file.virtualPath).replaceAll("\\", "/");
-    const costumeIndex = normalized.toLowerCase().lastIndexOf("/costume/");
-    return costumeIndex >= 0
-      ? normalized.slice(costumeIndex + 1)
-      : normalized.slice(normalized.lastIndexOf("/") + 1);
-  };
-  const byName = new Map(files.map(file => [localName(file).toLowerCase(), file]));
+  const byName = await characterArchive(library.files, source);
   // These riders are outfits whose archives leave out the face images: they
   // wear the face of the rider they dress up.
   const faceOwner = outfitFaceOwners[String(item.internalId).toLowerCase()];

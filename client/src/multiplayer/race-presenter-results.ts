@@ -4,6 +4,7 @@ import { showAccountToast, type OverlayDocument } from "../account/account-dialo
 import { activeBrowserSession, refreshAccountAfterRace } from "../account/account-runtime";
 import { fetchRaceLevelUps, type RaceLevelUpSession } from "../account/race-level-ups";
 import { formatRaceReward, parseRaceRewards } from "../account/rewards";
+import { restoreRacerDetail } from "./race-presenter-participants";
 
 /**
  * 挡人模式 has no result rows to carry the reward, so the local player's
@@ -33,6 +34,7 @@ export function revealRaceLevelUps(award: { showLevelUps?(playerIds: readonly st
 
 interface ResultRow { playerId: unknown; [key: string]: unknown }
 interface RaceSnapshot {
+  flag?: { gameType:number };
   deathmatch?: { outcome?: { winningTeam: number } };
   raceId?: unknown;
   roadblock?: { runnerId: unknown };
@@ -47,6 +49,7 @@ interface ResultVehicle {
     animation?: { reset(nowMs: number): void };
     model: unknown;
     scene: unknown;
+    renderScene?: { setOutlinesSkipped?(skip: boolean): void };
   };
   visual: unknown;
   effects: { setState(boost: number, drift: number, active: boolean,
@@ -60,6 +63,7 @@ interface ResultParticipant {
   draftEffect?: { reset(nowMs: number): void };
 }
 interface ResultView {
+  root?: unknown;
   resetAnimation(): void;
   setModel(object: unknown, visual: unknown, animation: unknown,
     model: unknown, scene: unknown): void;
@@ -72,6 +76,7 @@ interface ResultScene {
 }
 
 export interface RacePresenterResultsHost {
+  flagHud?: { hide(): void };
   deathmatchResultAt?: number;
   playerId: unknown;
   cameraShake: { leave(force: boolean): void };
@@ -118,8 +123,10 @@ export interface RacePresenterResultsDependencies {
   createVehicleView(scene: RacePresenterResultsHost["scene"]): ResultView;
 }
 
-function resetResultParticipant(participant: ResultParticipant, nowMs: number,
+function resetResultParticipant(participant: ResultParticipant,
+  view: ResultView | undefined, nowMs: number,
   dependencies: RacePresenterResultsDependencies): void {
+  restoreRacerDetail(participant, view);
   participant.draftEffect?.reset(nowMs);
   for (const part of dependencies.vehicleParts(participant.vehicle)) {
     part.removeFromParent();
@@ -133,6 +140,7 @@ function resetResultParticipant(participant: ResultParticipant, nowMs: number,
 
 export function showRacePresenterResults(host: RacePresenterResultsHost,
   nowMs: number, dependencies: RacePresenterResultsDependencies): void {
+  host.flagHud?.hide();
   host.clearGiant();
   host.roadblockFlag?.dispose();
   host.roadblockFlag = undefined;
@@ -172,7 +180,8 @@ export function showRacePresenterResults(host: RacePresenterResultsHost,
       throw new Error(tr("挡人专属结算场景未就绪。"));
     }
     for (const participant of host.assets.participants) {
-      resetResultParticipant(participant, nowMs, dependencies);
+      resetResultParticipant(participant, host.views.get(participant.playerId),
+        nowMs, dependencies);
     }
     host.roadblockResult.show(nowMs, host.runtime.local,
       host.assets, host.views, snapshot);
@@ -187,6 +196,15 @@ export function showRacePresenterResults(host: RacePresenterResultsHost,
     return;
   }
 
+  if (snapshot.flag?.gameType === 7 && !snapshot.winningTeam) {
+    // The overtime limit can expire tied. The winner podium has a permanent
+    // victory sign, so keep the arena behind the normal team result sheet.
+    host.resultView.show(results, nowMs, snapshot);
+    host.resultVisible = true;
+    host.assets.draftAudio.reset();
+    refreshAccountAfterRace();
+    return;
+  }
   if (!host.award) throw new Error(tr("本局颁奖资源未就绪。"));
   const winners = dependencies.winningPlayers(host.assets.mode ?? "individual",
     snapshot.roster, results, snapshot.winningTeam);
@@ -210,7 +228,8 @@ export function showRacePresenterResults(host: RacePresenterResultsHost,
   host.award.show(nowMs, host.runtime.local, results, host.views, snapshot);
   revealRaceLevelUps(host.award, snapshot.raceId);
   for (const participant of host.assets.participants) {
-    resetResultParticipant(participant, nowMs, dependencies);
+    resetResultParticipant(participant, host.views.get(participant.playerId),
+      nowMs, dependencies);
   }
   host.assets.draftAudio.reset();
   host.scene.add(host.award.root, host.award.effectRoot);

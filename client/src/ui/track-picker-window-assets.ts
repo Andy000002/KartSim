@@ -2,6 +2,7 @@
 
 import type { BinaryXmlNode } from "../codecs/binary-xml";
 import { attribute } from "../codecs/binary-xml";
+import { SEASON_ARCHIVES, UPDATE_TABLES } from "../codecs/client-update";
 import { resourceText, tr } from "../i18n/locale";
 import { EXTRA_TRACK_CATEGORIES } from "../resources/extra-tracks";
 import { THEME_TITLES } from "../resources/resource-groups";
@@ -14,6 +15,11 @@ const selectTrackDirectory = "dialog2_/selectTrackEx";
 const selectTrackOwner = "dialog2_selectTrackEx.rho";
 const monocoqueOwner = "gui_monocoque.rho";
 const fontOwner = "gui_font.rho";
+
+/** The new theme images ship separately from the base picker. */
+export function trackPickerImageOwner(token: string): string {
+  return /^panda_[1-4]$/.test(token) ? "dialog2_selectTrackEx_panda.rho" : selectTrackOwner;
+}
 
 export interface TrackPickerResource {
   virtualPath: string;
@@ -97,6 +103,7 @@ export interface TrackPickerWindowAssets {
   difficultyLabel: TrackPickerImage;
   difficulty: TrackPickerImage;
   reverseStamp: TrackPickerImage;
+  duelMark?: TrackPickerImage;
   frame: TrackPickerImage;
   textButtonFrame: TrackPickerImage;
   closeButton: TrackPickerImage[];
@@ -177,9 +184,10 @@ function uniqueResource(library: TrackPickerResourceLibrary, path: string): Trac
 }
 
 function ownedResource(library: TrackPickerResourceLibrary, path: string,
-  owner: string): TrackPickerResource {
+  owner: string, alternateOwner?: string, overlayOwner?: string): TrackPickerResource {
   const source = uniqueResource(library, path);
-  if (source.sourceKind !== "rho" || source.sourceName.toLowerCase() !== owner.toLowerCase())
+  const actual = source.sourceName.toLowerCase();
+  if (source.sourceKind !== "rho" || (actual !== owner.toLowerCase() && actual !== alternateOwner?.toLowerCase() && actual !== overlayOwner?.toLowerCase()))
     throw new Error(`${path} 必须来自 ${owner}。`);
   return source;
 }
@@ -196,7 +204,7 @@ function imageResource(library: TrackPickerResourceLibrary, token: string): Trac
   const candidates = token.endsWith("@zz") ? [token.slice(0, -3) + "@cn", token] : [token];
   for (const name of candidates) {
     const source = optionalOwnedResource(library,
-      `${selectTrackDirectory}/${name}.png`, selectTrackOwner);
+      `${selectTrackDirectory}/${name}.png`, trackPickerImageOwner(name));
     if (source) return source;
   }
   throw new Error(`P3528 SelectTrackEx 缺少图片 ${token}。`);
@@ -316,14 +324,15 @@ function themeStringKey(node: BinaryXmlNode, id: string): string {
     `theme${id[0]!.toUpperCase()}${id.slice(1)}`;
 }
 
-function configuredThemes(config: BinaryXmlNode, strings: Map<string, string>): ThemeConfig[] {
+function configuredThemes(config: BinaryXmlNode, strings: Map<string, string>, showDuel: boolean): ThemeConfig[] {
   const order = config.children.find(node => node.name === "themeTabOrder");
   if (!order) throw new Error("P3528 SelectTrackEx config 缺少 themeTabOrder。");
   return order.children.flatMap(node => {
     const id = attribute(node, "id");
-    if (!id || id === "1025") return [];
+    if (!id || (id === "1025" && !showDuel)) return [];
     const key = themeStringKey(node, id);
-    return [{ id, title: strings.get(key) ?? id, icon: attribute(node, "icon") ?? id }];
+    const title = strings.get(key) ?? (id === "panda" ? tr("熊猫") : id);
+    return [{ id, title, icon: attribute(node, "icon") ?? id }];
   });
 }
 
@@ -396,7 +405,7 @@ async function loadRandomAssets(library: TrackPickerResourceLibrary,
 /** `ac0`: load the native SelectTrackEx tree and all eagerly used images. */
 export async function loadTrackPickerWindowAssets(library: TrackPickerResourceLibrary,
   randomGroups: readonly TrackPickerRandomGroupAsset[],
-  dependencies: TrackPickerAssetDependencies): Promise<{
+  dependencies: TrackPickerAssetDependencies, showDuel = false): Promise<{
     randomAvailable: boolean;
     randomError: unknown;
     assets: TrackPickerWindowAssets;
@@ -406,7 +415,7 @@ export async function loadTrackPickerWindowAssets(library: TrackPickerResourceLi
     selectedTheme, favoriteMark, difficultyLabel, difficulty,
     reverseStamp, frame, textButtonFrame, closeButton, definitions, noticeIcon] =
     await Promise.all([
-      ownedResource(library, `${selectTrackDirectory}/config@cn.bml`, selectTrackOwner)
+      ownedResource(library, `${selectTrackDirectory}/config@cn.bml`, selectTrackOwner, UPDATE_TABLES, SEASON_ARCHIVES[0])
         .bytes().then(dependencies.parseBml),
       ownedResource(library, `${selectTrackDirectory}/selectTrackEx_stringBag.bml`, selectTrackOwner)
         .bytes().then(dependencies.parseBml),
@@ -434,7 +443,9 @@ export async function loadTrackPickerWindowAssets(library: TrackPickerResourceLi
         "stage_/common/대화상자정보.png", "stage_common.rho"), dependencies),
     ]);
   const strings = new Map([...baseStrings(baseBag), ...localStrings(localBag)]);
-  const configured = configuredThemes(config, strings);
+  const configured = configuredThemes(config, strings, showDuel);
+  const duelMark = showDuel ? await loadImage(library,
+    attribute(findTrackPickerNode(definitions.cardDefinition, "duelMark"), "texture")!, dependencies) : undefined;
   const normalThemes = await Promise.all(configured.filter(theme => theme.id !== "1024")
     .map(async theme => ({ id: theme.id, title: theme.title,
       icon: await loadImage(library, imageName(theme.icon, 1, false), dependencies) })));
@@ -442,7 +453,7 @@ export async function loadTrackPickerWindowAssets(library: TrackPickerResourceLi
     .filter(id => !configured.some(theme => theme.id === id))
     .flatMap(id => {
       const source = optionalOwnedResource(library,
-        `${selectTrackDirectory}/${imageName(id, 1, false)}.png`, selectTrackOwner);
+        `${selectTrackDirectory}/${imageName(id, 1, false)}.png`, trackPickerImageOwner(imageName(id, 1, false)));
       if (!source) return [];
       return [decodeTrackPickerImage(source, dependencies).then(icon => ({
         // Omitted themes may only have a Korean StringBag fallback in the CN
@@ -479,7 +490,7 @@ export async function loadTrackPickerWindowAssets(library: TrackPickerResourceLi
       randomDescriptionDefinition: random?.descriptionDefinition,
       randomDescriptionBackground: random?.descriptionBackground,
       randomDescriptionTitle: random?.descriptionTitle,
-      themes, strings, font,
+      themes, strings, font, ...(duelMark ? { duelMark } : {}),
       ...(supplementalThemes.length ? { supplementalThemes } : {}),
       notice: { ...definitions.notice, frameImage: frame.image, iconImage: noticeIcon.image },
     },

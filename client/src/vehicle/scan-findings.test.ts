@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import speedPools from "../../../server-go/internal/game/lobby/speed-track-pools.json" with { type: "json" };
+import speedPools from "../../../server-go/internal/game/lobby/speed-random-tracks.json" with { type: "json" };
 import { multiplayerTrackSupported } from "../resources/multiplayer-unsupported-tracks";
 import { parseResourceXml } from "../resources/xml-utf16-parser";
 import { KartAudioRuntime } from "./kart-audio-runtime";

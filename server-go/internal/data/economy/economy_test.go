@@ -81,6 +81,9 @@ func TestItemByKeyAndOfferByID(t *testing.T) {
 	if _, ok := catalog.ItemByKey(3, 0); ok {
 		t.Fatal("system karts (itemId 0) must not be sellable")
 	}
+	if paint, ok := catalog.ItemByKey(2, 98); !ok || paint.Name != "耀竹绿喷漆" {
+		t.Fatalf("耀竹飞车 迅's default paint = %+v", paint)
+	}
 	if _, ok := catalog.ItemByKey(24, 1); ok {
 		t.Fatal("lottery items are not sellable")
 	}
@@ -616,7 +619,8 @@ func TestEmbeddedTracks(t *testing.T) {
 		t.Fatal("no reverse tracks")
 	}
 	// Ids the browser settles; ids are case-sensitive and never trimmed.
-	for _, id := range []string{"village_R01", "forest_R02", "village_R01_rvs"} {
+	for _, id := range []string{"village_R01", "forest_R02", "village_R01_rvs",
+		"tomb_I11", "tomb_R08", "tomb_R06_rvs", "panda_I01", "panda_R02", "panda_S01", "panda_S02"} {
 		if !tracks.Has(id) {
 			t.Errorf("track %s missing", id)
 		}
@@ -706,7 +710,7 @@ func TestShopLayout(t *testing.T) {
 	character, _ := catalog.ShopTab("character")
 	if recommend.Name != "推荐" || recommend.DefaultSubTab != "new" || recommend.AllSubTab != "" ||
 		kartBody.AllSubTab != "全部" || character.AllSubTab != "" || len(character.CardItems) == 0 ||
-		character.CardItems[0] != "1:25" {
+		character.CardItems[0] != "1:1" || len(recommend.SubTabs[0].CardItems) != 18 {
 		t.Fatalf("推荐 %+v, 卡丁车 %+v, 角色 %+v", recommend, kartBody, character)
 	}
 
@@ -758,6 +762,12 @@ func TestShopLayout(t *testing.T) {
 		!xun.DisplayOffer().Limited || xun.DisplayOffer().BuyLimit != 5 {
 		t.Errorf("3:1513 = %+v", xun)
 	}
+	for id, kind := range map[int]int{1639: 1, 1640: 2, 1641: 1, 1642: 1, 1643: 2, 1644: 2, 1645: 1, 1646: 1, 1647: 2} {
+		kart := item(3, id)
+		if kart.ShopSubCategory != "engineXun" || kart.KartType != kind || len(kart.Offers) == 0 {
+			t.Errorf("3:%d = %+v", id, kart)
+		}
+	}
 	// 轰炸机 V1: the card shows its first stock (7 days, 89 coupons).
 	if v1 := item(3, 1412); v1.ShopSubCategory != "engineV1" || v1.DisplayOfferID != "s26497" || v1.Marks != nil {
 		t.Errorf("3:1412 = %+v", v1)
@@ -771,13 +781,11 @@ func TestShopLayout(t *testing.T) {
 		!slices.Equal(couple.ShopSubCategories, []string{"balloon", "couple"}) || !couple.InShopSubCategory("balloon") {
 		t.Errorf("9:1483 = %+v", couple)
 	}
-	// SVIP通行证手杖: 9折 (400 -> 360) and 限购 1 on every 推荐 page.
+	// The old pass promotion has ended. Standalone purchases use current stock.
 	svip := item(16, 364)
 	shown := svip.DisplayOffer()
-	if svip.ShopSubCategory != "etc" || !slices.Equal(svip.Recommend, []string{"new", "hotItem", "event"}) ||
-		!slices.Equal(svip.Marks, []string{MarkDiscount, MarkLimited}) || shown.OfferID != "s26914" ||
-		shown.Price != 360 || shown.OriginalPrice != 400 || shown.DiscountPercent != 10 || shown.DiscountLabel != "9折" ||
-		!shown.Limited || shown.BuyLimit != 1 {
+	if svip.ShopSubCategory != "etc" || len(svip.Recommend) != 0 || len(svip.Marks) != 0 ||
+		shown.OfferID != "s26595" || shown.Price != 200 || shown.Days != 7 || shown.Limited {
 		t.Errorf("16:364 = %+v, shown %+v", svip, shown)
 	}
 	if dao := item(1, 2); !slices.Equal(dao.Recommend, []string{"hotItem"}) || !slices.Equal(dao.Marks, []string{MarkHot}) ||
@@ -797,7 +805,7 @@ func TestEmbeddedEvents(t *testing.T) {
 	if again, err := DefaultEvents(); err != nil || again != events {
 		t.Fatalf("DefaultEvents %p %v, Load used %p", again, err, events)
 	}
-	if len(events.TCCashEvents) != 1 {
+	if len(events.TCCashEvents) != 2 || events.TCCashEvents[1].Steps[0].TCCash != 100 {
 		t.Fatalf("events %+v", events.TCCashEvents)
 	}
 	event := &events.TCCashEvents[0]

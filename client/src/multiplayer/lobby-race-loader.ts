@@ -12,6 +12,7 @@ interface PresentationBanner {
 
 interface RaceConnection {
   readonly hasMotionRecipients: boolean;
+  readonly observesMotionOnServer?: boolean;
   readonly motionRoundTripMs?: number;
   sendRaceChat(text: string): Promise<unknown>;
   subscribeRaceChat(listener: (message: unknown) => void): () => void;
@@ -56,7 +57,7 @@ export interface LobbyRaceHost {
     captureClock(): Record<string, unknown> | undefined;
   };
   state: { room?: CoordinatedRoom };
-  roomView?: { hide(): void; show(): void };
+  roomView?: { hide(): void; show(room: CoordinatedRoom): void };
   startCoordinator?: { releasePresentedRace(): void };
   startMission?: PresentationBanner;
   rpNotice?: PresentationBanner;
@@ -172,6 +173,8 @@ export function initializeLobbyRace(host: LobbyRaceHost,
       const scoped: RacePresentationConnection = {
         ...connection,
         get hasMotionRecipients() { return connection.hasMotionRecipients; },
+        // Changes during the race, when a player drops in (race-session.ts).
+        get observesMotionOnServer() { return connection.observesMotionOnServer; },
         get motionRoundTripMs() { return connection.motionRoundTripMs; },
         sendRaceChat: text => {
           const current = host.state.room;
@@ -253,7 +256,7 @@ export function initializeLobbyRace(host: LobbyRaceHost,
                 host.autoReadyRoom = current.roomId;
                 host.autoReadyConsumed = current.hostId === host.playerId;
               }
-              host.roomView?.show();
+              host.roomView?.show(current);
               host.render();
               options.onPageAudio?.("room");
               host.maybeAutoReady();

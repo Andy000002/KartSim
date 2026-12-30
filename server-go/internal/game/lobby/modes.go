@@ -1,8 +1,8 @@
 package lobby
 
 import (
-	_ "embed"
 	"crypto/sha256"
+	_ "embed"
 	"encoding/hex"
 	"encoding/json"
 	"math/rand/v2"
@@ -11,23 +11,8 @@ import (
 	"strings"
 
 	"kartsim/internal/game/brawl"
+	"kartsim/internal/shared/competition"
 )
-
-//go:embed speed-track-pools.json
-var speedTrackPoolsJSON []byte
-
-func parseSpeedTrackPools(data []byte) map[int][]string {
-	var pools map[int][]string
-	if err := json.Unmarshal(data, &pools); err != nil {
-		panic("speed-track-pools.json: " + err.Error())
-	}
-	for _, code := range randomTrackCodes {
-		if len(pools[code]) == 0 {
-			panic("speed-track-pools.json: random code without tracks")
-		}
-	}
-	return pools
-}
 
 // Track and race data each client gameplay mode needs (GameModes.java).
 
@@ -50,12 +35,9 @@ var (
 		"forest_I05", "forest_I07", "desert_I03", "ice_I03", "tomb_I04",
 		"pirate_I03", "moonhill_I01", "moonhill_I03", "gold_I01", "gold_I03",
 		"china_I01", "china_I04"}
-	lteTracks     = []string{"jurassic_R02", "beach_R05", "moonhill_R06"}
-	// speedTrackPools are the release's tracks of each random-track code in a
-	// speed room (client/tools/export-speed-track-pools.mjs).
-	speedTrackPools = parseSpeedTrackPools(speedTrackPoolsJSON)
+	lteTracks = []string{"jurassic_R02", "beach_R05", "moonhill_R06"}
 
-	gameplays = []string{"ordinary", "grip", "shadow", "roadblock", "lte", "giant", "rp", "item", "brawl", "brave", "deathmatch"}
+	gameplays = []string{"ordinary", "grip", "shadow", "roadblock", "lte", "giant", "rp", competition.SpeedRP, competition.ItemRP, "item", "brawl", "brave", "deathmatch"}
 
 	// rpKarts were checked against the local P3553 catalog, model, parameter,
 	// animation-frame and texture resources. The server cannot trust an
@@ -66,11 +48,24 @@ var (
 )
 
 func validateCreation(gameplay, channel, version string, capacity int) error {
-	if !slices.Contains(gameplays, gameplay) {
+	special := competition.Special(gameplay)
+	if !slices.Contains(gameplays, gameplay) && special == nil {
 		return fail(http.StatusBadRequest, "INVALID_GAMEPLAY")
 	}
 	if gameplay != "ordinary" && version != "p3553" {
 		return fail(http.StatusBadRequest, "RESOURCE_VERSION_UNSUPPORTED")
+	}
+	if special != nil {
+		if channel != special.Channel {
+			return fail(http.StatusBadRequest, "INVALID_CHANNEL")
+		}
+		if capacity > maxRoomCapacity || competition.IsDuo(gameplay) && (capacity < 4 || capacity%2 != 0) {
+			return fail(http.StatusBadRequest, "INVALID_CAPACITY")
+		}
+		return nil
+	}
+	if channel == competition.RotationChannel || channel == competition.FlagTeam {
+		return fail(http.StatusBadRequest, "INVALID_CHANNEL")
 	}
 	if gameplay == "deathmatch" {
 		if channel != "speedTeamCombine" {
@@ -94,8 +89,15 @@ func validateCreation(gameplay, channel, version string, capacity int) error {
 	if (gameplay == "grip" || gameplay == "lte") && !strings.HasSuffix(channel, "Combine") {
 		return fail(http.StatusBadRequest, "INVALID_CHANNEL")
 	}
+	if p := competition.RP(gameplay); p != nil {
+		if channel != p.Channel {
+			return fail(http.StatusBadRequest, "INVALID_CHANNEL")
+		}
+	} else if channel == competition.RP(competition.SpeedRP).Channel || channel == competition.RP(competition.ItemRP).Channel {
+		return fail(http.StatusBadRequest, "INVALID_CHANNEL")
+	}
 	// The item channels run only item races, and item races only run there.
-	if (gameplay == "item") != isItemChannel(channel) {
+	if itemGameplay(gameplay) != isItemChannel(channel) {
 		return fail(http.StatusBadRequest, "INVALID_CHANNEL")
 	}
 	if gameplay == "roadblock" && capacity < 5 {
@@ -109,13 +111,16 @@ func validateCreation(gameplay, channel, version string, capacity int) error {
 }
 
 func initializeTrack(r *room) {
+	if competition.IsFlag(r.gameplay) {
+		r.trackID = competition.RotationSchedule.Tracks[0]
+	}
 	if r.gameplay == "deathmatch" {
 		r.trackID = deathmatchTrackIDs[0]
 	}
 	if r.gameplay == "brave" {
 		r.trackID = braveTrack
 	}
-	if r.gameplay == "roadblock" || r.gameplay == "lte" {
+	if r.gameplay == "roadblock" || r.gameplay == "lte" || competition.RP(r.gameplay) != nil {
 		r.trackID = ""
 		code := 0
 		r.randomTrackCode = &code
@@ -123,6 +128,12 @@ func initializeTrack(r *room) {
 }
 
 func validateTrack(r *room, trackID string) error {
+	if competition.IsFlag(r.gameplay) != slices.Contains(competition.RotationSchedule.Tracks, trackID) && competition.Special(r.gameplay) != nil {
+		return fail(http.StatusBadRequest, "INVALID_TRACK")
+	}
+	if p := competition.RP(r.gameplay); p != nil && !p.HasTrack(trackID) {
+		return fail(http.StatusBadRequest, "INVALID_TRACK")
+	}
 	switch r.gameplay {
 	case "deathmatch":
 		if deathmatchTrackByID(trackID) == nil {
@@ -150,46 +161,68 @@ func validateRandomTrack(r *room, code int) error {
 	if r.gameplay == "brave" {
 		return fail(http.StatusBadRequest, "INVALID_TRACK")
 	}
-	if (r.gameplay == "roadblock" || r.gameplay == "lte" || r.gameplay == "giant" || r.gameplay == "brawl" || r.gameplay == "deathmatch") &&
+	if (competition.IsFlag(r.gameplay) || competition.RP(r.gameplay) != nil || r.gameplay == "roadblock" || r.gameplay == "lte" || r.gameplay == "giant" || r.gameplay == "brawl" || r.gameplay == "deathmatch") &&
 		code != 0 {
 		return fail(http.StatusBadRequest, "INVALID_TRACK")
 	}
 	return nil
 }
 
-func chooseTrack(r *room) string {
-	if r.trackID != "" {
-		return r.trackID
+// The speed room codes and full draw lists come from the p3553 picker.
+// Regenerate with client/tools/export-speed-random-tracks.mjs.
+//
+//go:embed speed-random-tracks.json
+var speedRandomTracksJSON []byte
+
+var speedRandomTracks = func() map[int][]string {
+	var pools map[int][]string
+	if err := json.Unmarshal(speedRandomTracksJSON, &pools); err != nil {
+		panic(err)
 	}
-	pool := randomTrackPool(r)
-	return pool[rand.IntN(len(pool))]
-}
+	if len(pools) != len(randomTrackCodes) {
+		panic("speed random tracks: unexpected card count")
+	}
+	for _, code := range randomTrackCodes {
+		if len(pools[code]) == 0 {
+			panic("speed random tracks: missing or empty card")
+		}
+	}
+	return pools
+}()
 
 func randomTrackPool(r *room) []string {
-	var pool []string
+	if competition.IsFlag(r.gameplay) {
+		return competition.RotationSchedule.Tracks
+	}
+	if p := competition.RP(r.gameplay); p != nil {
+		return p.Tracks
+	}
 	switch r.gameplay {
 	case "deathmatch":
-		pool = deathmatchTrackIDs
+		return deathmatchTrackIDs
 	case "roadblock":
-		pool = roadblockTracks
+		return roadblockTracks
 	case "lte":
-		pool = lteTracks
+		return lteTracks
 	case "giant":
-		pool = giantTracks
+		return giantTracks
 	case "brawl":
-		pool = brawl.TrackIDs()
-	default:
-		code := 40 // 竞速随机
-		if r.randomTrackCode != nil {
-			code = *r.randomTrackCode
-		}
-		pool = speedTrackPools[code]
+		return brawl.TrackIDs()
 	}
-	return pool
+	if circuitItem(r.gameplay) {
+		return nil
+	}
+	code := 40 // 竞速随机
+	if r.randomTrackCode != nil {
+		code = *r.randomTrackCode
+	}
+	return speedRandomTracks[code]
 }
 
 func addRaceData(r *room, rc *race) {
 	switch r.gameplay {
+	case competition.FlagTeam, competition.FlagIndividual:
+		freezeFlag(rc)
 	case "deathmatch":
 		freezeDeathmatchRace(rc)
 	case "brave":
@@ -206,6 +239,8 @@ func addRaceData(r *room, rc *race) {
 		rc.giant = obj{{"ruleset", "p948-giant-p3553-web-v1"}}
 	case "lte":
 		rc.lte = obj{{"ruleset", "web-lte-v1"}, {"featureSet", "dodge-trial"}}
+	case competition.SpeedRP, competition.ItemRP:
+		rc.seasonDraws = competition.RP(r.gameplay).Start(rc.rosterIDs)
 	case "rp":
 		rc.rp = rpDraws(r)
 	case "brawl":
@@ -240,7 +275,9 @@ func dealRandomTeams(r *room) {
 	rand.Shuffle(len(dealt), func(i, j int) { dealt[i], dealt[j] = dealt[j], dealt[i] })
 	first := (len(dealt) + 1) / 2
 	for i, m := range dealt {
-		if i < first {
+		if competition.IsDuo(r.gameplay) {
+			m.team, m.slot = i/2+1, i
+		} else if i < first {
 			m.team, m.slot = 1, i
 		} else {
 			m.team, m.slot = 2, 4+i-first

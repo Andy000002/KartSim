@@ -1,3 +1,4 @@
+import { teamNumber, isDuo, type TeamNumber } from "./rotation-rules";
 import { roomSlotCount } from "./lobby-brawl-mode";
 
 /** 40 since motion frames name racers by room slot (motion.ts); the release is 39. */
@@ -13,9 +14,11 @@ export interface RoomMember {
   name: string;
   slot: number;
   ready: boolean;
-  team: 1 | 2 | null;
+  team: TeamNumber | null;
   equipment?: unknown;
   initial?: string;
+  /** "mobile": the player is at a phone client (ui/phone-mark.ts); absent for everybody else. */
+  device?: string;
   changing?: boolean;
 }
 
@@ -39,6 +42,8 @@ export interface HelloRequest {
   equipment: unknown;
   initial: string;
   raceRuntime: boolean;
+  /** Only the phone clients send it ("mobile"); this client never does. */
+  device?: "mobile";
   /** One-time entry ticket from the data service, required by game servers. */
   ticket?: string;
 }
@@ -104,8 +109,9 @@ interface ItemRequestBase { type: "item"; roomId: string; raceId: string; sequen
 export type ItemRequest = ItemRequestBase & (
   | { action: "cube"; cubeId: number; capacity: 2 | 3 }
   | { action: "use"; itemId: number; targetId?: string;
-    point?: { x: number; y: number; z: number } }
-  | { action: "place"; useId: number; point: { x: number; y: number; z: number } }
+    point?: { x: number; y: number; z: number }; axis?: { x: number; y: number; z: number } }
+  | { action: "place"; useId: number; point: { x: number; y: number; z: number };
+    axis?: { x: number; y: number; z: number } }
   | { action: "hit"; useId: number; itemId: number; result: "hit" | "blocked";
     by?: "shield" | "angel" | "emp" | "escape" | "kart" | "pet" | "eat"; hazardId?: number;
     /** How the hit differs from the plain effect (ITEM_MODE.md C.2, C.7). */
@@ -146,7 +152,7 @@ export function validHitOutcome(result: unknown, by: unknown, variant: unknown, 
  * The finish report. In item races it may say the racer's start boost
  * succeeded (完美起步 title, ITEM_MODE.md C.9).
  */
-export interface FinishRequest { type: "finish"; elapsedMs: number; perfectStart?: boolean }
+export interface FinishRequest { type: "finish"; elapsedMs: number; perfectStart?: boolean; boosterCount?: number }
 
 /** Server error codes of rejected item requests; none of them fails the race. */
 export const ITEM_ERROR_CODES = [
@@ -171,9 +177,11 @@ export function isValidItemRequest(value: unknown): value is ItemRequest {
     case "use":
       return item(value.itemId) &&
         (value.targetId === undefined || boundedString(value.targetId, 1, 64)) &&
-        (value.point === undefined || point(value.point));
+        (value.point === undefined || point(value.point)) &&
+        (value.axis === undefined || (value.point !== undefined && point(value.axis)));
     case "place":
-      return safeInteger(value.useId, 1, Number.MAX_SAFE_INTEGER) && point(value.point);
+      return safeInteger(value.useId, 1, Number.MAX_SAFE_INTEGER) && point(value.point) &&
+        (value.axis === undefined || point(value.axis));
     case "hit":
       return safeInteger(value.useId, 0, Number.MAX_SAFE_INTEGER) && item(value.itemId) &&
         validHitOutcome(value.result, value.by, value.variant, value.shot) &&
@@ -218,7 +226,7 @@ function roomShape(value: unknown): value is RoomSnapshot {
   return value.members.every((member: unknown) => record(member) &&
     boundedString(member.playerId, 1, 64) && boundedString(member.name, 1, 18) &&
     safeInteger(member.slot, 0, roomSlotCount(value.gameplay) - 1) && typeof member.ready === "boolean" &&
-    (member.team === null || member.team === 1 || member.team === 2));
+    (member.team === null || teamNumber(member.team, isDuo(value.gameplay))));
 }
 
 /**

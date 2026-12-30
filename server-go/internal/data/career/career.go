@@ -27,6 +27,17 @@ var embedded []byte
 
 // Career is one careerItem of newCareer@cn.xml.
 type Career struct {
+	Chapter int `json:"chapter"`
+	Stock   int `json:"stock"`
+	Reward  struct {
+		Name  string `json:"name"`
+		Items []struct {
+			Category int `json:"category"`
+			ItemID   int `json:"itemId"`
+			Count    int `json:"count"`
+			Days     int `json:"days"`
+		} `json:"items"`
+	} `json:"reward"`
 	ID        int    `json:"id"`
 	Main      int    `json:"main"`      // mainType: 1 普通, 2 多人游戏, 3 单人游戏, 4 车库
 	Sub       int    `json:"sub"`       // subType, the window tab
@@ -88,6 +99,14 @@ func Parse(raw []byte) (*Data, error) {
 		if c.Emblem != 0 && !data.emblems[c.Emblem] {
 			return nil, fmt.Errorf("careers.json: career %d rewards unknown emblem %d", c.ID, c.Emblem)
 		}
+		if c.Stock != 0 && len(c.Reward.Items) == 0 {
+			return nil, fmt.Errorf("career %d missing stock %d", c.ID, c.Stock)
+		}
+		for _, item := range c.Reward.Items {
+			if item.Count < 1 || item.Category <= 0 || item.ItemID < 0 || item.Days < 0 {
+				return nil, fmt.Errorf("invalid prize for career %d", c.ID)
+			}
+		}
 		data.byID[c.ID] = c
 	}
 	for _, c := range data.Careers {
@@ -134,7 +153,7 @@ var themeNames = map[string]int{
 	"pirate": 9, "fairy": 10, "moonhill": 11, "gold": 12, "china": 13, "castle": 14, "nymph": 15,
 	"mechanic": 16, "xyy": 17, "wkc": 18, "brodi": 19, "park": 20, "beach": 21, "steam": 22,
 	"transformer": 23, "jurassic": 24, "world": 25, "nemo": 26, "sword": 27, "god": 28, "abyss": 29,
-	"camelot": 30, "olympos": 31, "korea": 32, "mabi": 33, "maple": 34, "fengshen": 35,
+	"camelot": 30, "olympos": 31, "korea": 32, "mabi": 33, "maple": 34, "fengshen": 35, "panda": 36,
 }
 
 // ThemeOf is the career themeId of a track: the catalog's theme, else the

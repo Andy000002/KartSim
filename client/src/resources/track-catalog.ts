@@ -2,7 +2,7 @@ import { extraTrackChoices, resourceTracks, resourceTrackMetadata, type ExtraTra
 import { trackMetadataOverride } from "./track-overrides";
 import { attribute, decodeBinaryXml, type BinaryXmlNode } from "../codecs/binary-xml";
 import { customItemTrackChoices, customMapMetadata, customTrackChoices } from "../mapeditor/custom-tracks";
-import { isCustomTrackId } from "../mapeditor/design";
+import { MANUAL_ITEM_TRACKS } from "./manual-tracks";
 import { XYY_TRACK_TITLES } from "./xyy-tracks";
 import { trackDisplayTitle } from "./track-names";
 import { taiwanTrack, taiwanTrackMetadata, TAIWAN_ITEM_TRACK_IDS } from "./taiwan-tracks";
@@ -36,6 +36,8 @@ export interface TrackMetadata {
   cnTitle?: string;
   speedPool: boolean;
   crazy?: boolean;
+  /** track_crz is a sibling model with its own laps and difficulty. */
+  crazyVariant?: { laps?: number; difficulty?: number };
   isOnlyItemTrack?: boolean;
   isOnlyRoadBlockTrack?: boolean;
   isOnlyTraining?: boolean;
@@ -83,7 +85,7 @@ const THEMES = [
   "factory", "pirate", "fairy", "moonhill", "gold", "china", "castle", "nymph",
   "mechanic", "xyy", "wkc", "brodi", "park", "beach", "transFormer",
   "jurassic", "world", "nemo", "sword", "god", "abyss", "camelot",
-  "olympos", "korea", "mabi", "maple", "fengshen",
+  "olympos", "korea", "mabi", "maple", "fengshen", "panda",
 ] as const;
 
 function folderName(path: string): string {
@@ -201,11 +203,19 @@ export function trackMetadataCatalog(library: TrackLibrary): Promise<TrackMetada
     const pool = speedPoolIds(randomRoot);
     for (const table of tables) {
       try {
-        return decodeBinaryXml(await table.bytes()).children
-          .filter(node => node.name === "track")
+        const rows = decodeBinaryXml(await table.bytes()).children;
+        const crazy = new Map(rows.filter(node => node.name === "track_crz")
+          .map(node => [attribute(node, "refId"), node]));
+        return rows.filter(node => node.name === "track")
           .flatMap(node => {
             const metadata = metadataFromNode(node, titles, pool);
-            return metadata ? [metadata] : [];
+            if (!metadata) return [];
+            const variant = crazy.get(metadata.id);
+            if (variant) metadata.crazyVariant = {
+              difficulty: Number(attribute(variant, "difficulty")) || metadata.difficulty,
+              laps: Number(attribute(variant, "laps")) || metadata.laps,
+            };
+            return [metadata];
           });
       } catch { /* The release tries the next regional table. */ }
     }
@@ -338,7 +348,7 @@ export async function deathmatchTrackCatalog(library: TrackLibrary): Promise<Tra
   });
 }
 
-/** Regional availability from trackLocale@cn; only item rooms apply it. */
+/** Regional availability from trackLocale@cn for item rooms and random draws. */
 export interface TrackLocaleRule {
   blocked?: boolean;
   choosable?: boolean;
@@ -429,7 +439,7 @@ export function itemTrackSelectable(metadata: TrackMetadata, rule?: TrackLocaleR
  * Tracks of 道具赛 rooms (ITEM_MODE.md 2). A reverse track needs its
  * trackLocale@cn `track_rvs` row, which lists the region's reverse tracks.
  */
-export async function itemTrackCatalog(library: TrackLibrary): Promise<TrackChoice[]> {
+async function standardItemTracks(library: TrackLibrary): Promise<TrackChoice[]> {
   const rules = await trackLocaleRules(library);
   const release = await resolveTrackCatalog(library,
     metadata => itemTrackSelectable(metadata, rules.tracks.get(metadata.id)) ? "item" : undefined,
@@ -437,12 +447,25 @@ export async function itemTrackCatalog(library: TrackLibrary): Promise<TrackChoi
   // CN locale rows omit Korea titles/reverse availability and its original
   // folders are unmounted. Use the verified TW choices with their exact paths.
   release.push(...extraTrackChoices(library, await library.trackMetadataCatalog(), release)
-    .filter(track => TAIWAN_ITEM_TRACK_IDS.has(track.id) && track.gameType === "item"));
+    .filter(track => (TAIWAN_ITEM_TRACK_IDS.has(track.id) || isCrazyTrack(track.id)) && track.gameType === "item"));
+  return release;
+}
+
+export async function itemTrackCatalog(library: TrackLibrary): Promise<TrackChoice[]> {
+  const release = await standardItemTracks(library);
+  // The exact CN models below also have item cubes. Keep them out of the
+  // regional random pool, alongside manually selected workshop maps.
+  release.push(...extraTrackChoices(library, await library.trackMetadataCatalog(), release)
+    .filter(track => MANUAL_ITEM_TRACKS.has(track.id))
+    .map(track => ({ ...track, gameType: "item" as const })));
   // 地图工坊：已发布、带道具箱的地图（server-go/MAPS.md）
   const custom = customItemTrackChoices().filter(choice =>
     library.findSibling(choice.path, ["track.1s"]) !== undefined);
   return custom.length ? [...release, ...custom] : release;
 }
+
+// Preserve IDs used by saved KSVs and by the settlement catalogue.
+export const isCrazyTrack = (id: string) => id.endsWith("__crz") && !taiwanTrack(id);
 
 const SPECIAL_RANDOM_TYPES = new Set(["hot1", "hot2", "hot3", "hot4", "hot5", "crazy", "clubSpeed"]);
 const NEW_TRACK_DISPLAY_LIMIT = 10;
@@ -509,10 +532,15 @@ export function randomTrackGroupsFromBml(
       const id = attribute(node, "id");
       return id ? [id] : [];
     });
-    add(gameType, type, level, ids);
+    // gameType on a popularity set describes the room. The CN speed hot1
+    // list explicitly includes six item courses playable in speed races.
+    const mixed = gameType === "speed" && type.startsWith("hot");
+    add(gameType, type, level, type === "crazy"
+      ? ids.map(id => byId.has(id) ? id : id.replace(/_crz$/, "__crz")) : ids,
+      mixed ? ["item", "speed"] : [gameType]);
   }
 
-  const normal = tracks.filter(track => !track.reverse).map(track => track.id);
+  const normal = tracks.filter(track => !track.reverse && !isCrazyTrack(track.id)).map(track => track.id);
   add("item", "all", undefined, normal, ["item"], "allRandom_TimeAttack@zz");
   add("speed", "all", undefined, normal, ["item", "speed"], "allRandom_TimeAttack@zz");
   add("speed", "speedAll", undefined,
@@ -531,7 +559,16 @@ export async function timeAttackRandomTrackGroups(library: TrackLibrary): Promis
   if (!random) return [];
   const root = decodeBinaryXml(await random.bytes());
   const tracks = (await timeAttackTrackCatalogAll(library)).filter(track => !track.resourceCategory);
-  return randomTrackGroupsFromBml(root, tracks).filter(group => group.trackIds.length > 0);
+  const rules = await trackLocaleRules(library);
+  const open = (id: string) => available(id.endsWith("_rvs")
+    ? rules.reverse.get(id.slice(0, -4)) : rules.tracks.get(id));
+  // Keep the full catalog available for manual picks and replays. Only
+  // offer regional race tracks on speed cards, including the computed pools.
+  return randomTrackGroupsFromBml(root, tracks).flatMap(group => {
+    if (group.gameType !== "speed" || group.randomType === "clubSpeed") return [group];
+    const trackIds = group.trackIds.filter(open);
+    return trackIds.length ? [drawableDisplay({ ...group, trackIds })] : [];
+  });
 }
 
 /** Random cards of 道具赛 rooms: the item groups drawn from the item track catalog. */
@@ -542,7 +579,7 @@ export async function itemRandomTrackGroups(library: TrackLibrary): Promise<Rand
   if (!random) return [];
   const root = decodeBinaryXml(await random.bytes());
   // 自制地图不进随机池：游戏节点只从官方道具赛道里抽。
-  const catalog = (await itemTrackCatalog(library)).filter(track => !isCustomTrackId(track.id));
+  const catalog = await standardItemTracks(library);
   const importedReverse = catalog.filter(track => track.reverse &&
     TAIWAN_ITEM_TRACK_IDS.has(track.id)).map(track => track.id);
   return randomTrackGroupsFromBml(root, catalog)
@@ -555,10 +592,8 @@ export async function itemRandomTrackGroups(library: TrackLibrary): Promise<Rand
 }
 
 /**
- * An item room's card lists only tracks its group can draw (the game node
- * draws from the same item pools): 新图 shows the first drawable new tracks
- * instead of the release's mixed speed/item list, and the hot cards drop the
- * tracks the item catalog leaves out. Speed rooms keep the release lists.
+ * Cards list only tracks their group can draw. 新图 previews the first ten
+ * drawable tracks, while a race can draw any track from the full new list.
  */
 function drawableDisplay(group: RandomTrackGroup): RandomTrackGroup {
   const drawable = new Set(group.trackIds);

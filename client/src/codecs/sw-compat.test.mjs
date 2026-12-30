@@ -9,11 +9,24 @@ import test from "node:test";
 
 import { parseResourceManifest } from "../resources/manifest.ts";
 import { decodeArchiveIndex } from "../resources/archive-index.ts";
-import { SwQueryIndex } from "./sw-compat.ts";
+import { loadSwWithReadableCodec, SwQueryIndex } from "./sw-compat.ts";
+import { CLIENT_UPDATE_CONTAINERS } from "./client-update.ts";
 import { originalFormats } from "./original-format-oracle.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 const mirror = path.join(root, "mirror");
+
+test("索引启动时 aaa.pk 加载失败应提示刷新，独立导入仍允许子集模式", async () => {
+  class Library { constructor(state) { Object.assign(this, state); } }
+  const cause = new Error("network unavailable");
+  const pk = { name: "aaa.pk", size: 100,
+    slice: () => ({ arrayBuffer: async () => { throw cause; } }) };
+  await assert.rejects(loadSwWithReadableCodec(Library, [pk], undefined, { rho: [], rho5: [] }),
+    error => error.cause === cause && /aaa\.pk.*刷新/.test(error.message));
+  const standalone = await loadSwWithReadableCodec(Library, [pk]);
+  assert.equal(standalone.manifestAvailable, false);
+  assert.match(standalone.warnings[0], /独立档案/);
+});
 
 function source(spec) {
   const filename = path.join(mirror, "p3553", spec.name);
@@ -148,7 +161,8 @@ test("完整 p3553 虚拟路径及优先级与发行版一致", async () => {
     path.join(mirror, "__p3553/resources"), "utf8")), "p3553");
   const index = await decodeArchiveIndex(Readable.toWeb(createReadStream(
     path.join(mirror, "__p3553/archive-index"))), manifest);
-  const sources = manifest.files.map(source);
+  // The unmodified release loader does not mount the update archives.
+  const sources = manifest.files.filter(file => !CLIENT_UPDATE_CONTAINERS.includes(file.name)).map(source);
   const original = await ReleaseSw.load(sources, undefined, index);
   const rewritten = await Sw.load(sources, undefined, index);
   assert.equal(rewritten.files.length, original.files.length);

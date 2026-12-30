@@ -1,14 +1,20 @@
+import { isDuo, specialMode } from "./rotation-rules";
+import { isTier, tierName } from "./tier-rules";
+import { seasonRP, rpModeLabel } from "./season-rp";
 import { translatedRoomChat } from "./chat-translation";
+import type { LobbyRoomEmblems } from "./lobby-room-emblems";
 import { tr } from "../i18n/locale";
 /** Maps a room UI node to its live presentation and command state. */
 
 import { paintDeveloperBadge } from "../ui/developer-badge";
+import { onPhone } from "../ui/phone-mark";
 import { paintRandomTeamToggle } from "../ui/random-team-art";
 import { BRAWL_LABEL } from "./lobby-brawl-mode";
 import { itemModeLabel } from "./lobby-item-mode";
 
 interface RoomMember {
   gm?: boolean;
+  device?: string;
   playerId: string;
   name: string;
   ready?: boolean;
@@ -23,12 +29,14 @@ interface RoomSlot {
 }
 
 interface RoomChatLine {
+  sequence: number;
   playerId: string;
   name: string;
   text: string;
 }
 
 interface RoomSnapshot {
+  gameplay?: string;
   name: string;
   speed: number;
   mode: string;
@@ -63,7 +71,8 @@ export interface LobbyRoomStateHost {
   chatDraft: string;
   emotionWheelOpen: boolean;
   emotions: Emotion[];
-  bubbles: Map<string, { text: string; until: number }>;
+  bubbles: Map<string, { sequence: number; text: string; until: number }>;
+  emblems?: Pick<LobbyRoomEmblems, "image">;
   previews?: { paint(playerId: string, canvas: PaintContext, rect: RoomRect,
     nowMs: number): void };
   countdown?: { paint(canvas: PaintContext, rect: RoomRect,
@@ -77,6 +86,7 @@ export interface LobbyRoomStateHost {
   readonly countdownLocked: boolean;
   actions: {
     slot(slot: number, closed: boolean): unknown;
+    info(member: RoomMember): unknown;
     kick(member: RoomMember): unknown;
     transfer(member: RoomMember): unknown;
     leave(): unknown;
@@ -86,6 +96,7 @@ export interface LobbyRoomStateHost {
     start?: () => unknown;
     canStart?: () => boolean;
     team(): unknown;
+    rotationInfo?(): void;
     garage?: () => unknown;
     track?: () => unknown;
     /** 隊伍隨機分配 switch (host of a team room). */
@@ -144,19 +155,30 @@ function emotionState(host: LobbyRoomStateHost, name: string): NodeState | undef
 function memberSlotState(host: LobbyRoomStateHost, name: string,
   disabled: boolean, isHost: boolean,
   dependencies: LobbyRoomStateDependencies): NodeState | undefined {
-  if (/^rider\d+$/.test(name)) {
-    const slot = dependencies.slots(host.room, host.playerId)[Number(name.slice(5))];
-    return { hoverRegion: disabled ? undefined : name,
-      hoverRegionSound: !disabled && !!slot && !slot.open };
-  }
-  const match = /^rider(\d+)\/(.+)$/.exec(name);
+  const match = /^rider(\d+)(?:\/(.+))?$/.exec(name);
   if (!match) return undefined;
 
   const room = host.room;
   const slotIndex = Number(match[1]);
   const slot = dependencies.slots(room, host.playerId)[slotIndex];
   const member = slot?.member;
-  const part = match[2]!;
+  const part = match[2];
+  if (part === "clubMark" || part === "clubFrame" || part === "emblem02" || part === "emblem03") {
+    const image = member && host.emblems?.image(member, part);
+    return image ? { visible: true, paint: (canvas: PaintContext, rect: RoomRect) =>
+      canvas.drawImage(image, rect.x, rect.y, rect.width, rect.height) } : { visible: false };
+  }
+  // The whole seat is clickable. Its child buttons (info, kick and transfer)
+  // take precedence in the canvas hit layer.
+  if (!part || part === "info") {
+    const profile = member ? {
+      label: part ? `${tr("车手信息")} · ${member.name}` : member.name, disabled,
+      action: disabled ? undefined : () => host.actions.info(member),
+    } : {};
+    if (part === "info") return { visible: !!member, ...profile };
+    return { hoverRegion: disabled ? undefined : name,
+      hoverRegionSound: !disabled && !!slot && !slot.open, ...profile };
+  }
   const hovered = !disabled && host.view?.hoveredRegionId === `rider${slotIndex}`;
   const own = member?.playerId === host.playerId;
   const roomHost = member?.playerId === room.hostId;
@@ -170,11 +192,11 @@ function memberSlotState(host: LobbyRoomStateHost, name: string,
     const bubble = member && host.bubbles.get(member.playerId);
     if (!bubble || bubble.until <= dependencies.nowMs()) return { visible: false };
     if (part === "talkBalloon/nametag") return {
-      visible: true, text: member!.name,
+      visible: true, text: member!.name, ...(onPhone(member) ? { phone: "beside" } : {}),
       textColor: team === 1 ? dependencies.colors.redTeam :
         dependencies.colors.blueTeam,
     };
-    const translated = member!.playerId !== host.playerId ? translatedRoomChat(host, bubble.text) : undefined;
+    const translated = member!.playerId !== host.playerId ? translatedRoomChat(host, bubble.sequence, bubble.text) : undefined;
     const lines = dependencies.wrapBubble(translated ? `[AI] ${translated}` : bubble.text);
     return { visible: true,
       size: { width: 140, height: 70 + (lines.length - 1) * 19 },
@@ -197,7 +219,7 @@ function memberSlotState(host: LobbyRoomStateHost, name: string,
   if (part.startsWith("roadBlockCover/")) return {
     visible: !!roadblockTeam && part.endsWith(roadblockTeam),
   };
-  const teamBackground = /^teamBackground([12])(Hover)?$/.exec(part);
+  const teamBackground = /^teamBackground([1-4])(Hover)?$/.exec(part);
   if (teamBackground) return {
     visible: !!team && Number(teamBackground[1]) === team &&
       !!teamBackground[2] === hovered,
@@ -242,13 +264,14 @@ function memberSlotState(host: LobbyRoomStateHost, name: string,
       visible: !slot?.open && (part === "closedHover" ? hovered : !hovered),
       silentHover: true,
       disabled: disabled || !isHost || !!member ||
-        !(room.mode === "team"
+        !(room.mode === "team" && !isDuo(room.gameplay)
           ? (slot?.slot ?? NaN) % 4 < room.capacity / 2
           : (slot?.slot ?? NaN) < room.capacity),
       label: tr("开启席位 {value}", { value: String((slot?.slot ?? 0) + 1) }),
       action: slot && !member ? () => host.actions.slot(slot.slot, false) : undefined,
     };
-    case "riderNameLabel": return { visible: !!member, text: member?.name ?? "" };
+    case "riderNameLabel": return { visible: !!member, text: member?.name ?? "",
+      ...(onPhone(member) ? { phone: "before" } : {}) };
     // 50人乱斗: an open seat nobody takes races as AI.
     case "aiHint": return { visible: !member && !!slot?.open };
     case "developerTag": return { visible: member?.gm === true, label: tr("开发者"),
@@ -262,10 +285,10 @@ function memberSlotState(host: LobbyRoomStateHost, name: string,
     case "kick": return { visible: !!member && isHost && !own,
       disabled, label: tr("移出 {value}", { value: String(member?.name) }),
       action: member ? () => host.actions.kick(member) : undefined };
-    case "info": return { visible: !slot?.open || (!!member && isHost && !own),
-      disabled: disabled || !member,
-      label: member ? tr("将房主移交给 {value}", { value: String(member.name) }) : tr("空席位信息"),
-      action: member ? () => host.actions.transfer(member) : undefined };
+    case "transfer": return member && isHost && !own ? {
+      visible: true, disabled, label: tr("将房主移交给 {value}", { value: member.name }),
+      action: disabled ? undefined : () => host.actions.transfer(member),
+    } : { visible: false };
     default: return undefined;
   }
 }
@@ -277,7 +300,7 @@ function roomDetailsState(host: LobbyRoomStateHost, name: string,
   switch (name) {
     case "roomName": return { text: room.name };
     case "gameSpeed": return { text: room.speed === 4 ? tr("无限加速") : tr("标准速度") };
-    case "gameType": return { text: mode === "rp"
+    case "gameType": return { text: specialMode(mode)?.name ?? (isTier(mode) ? tierName(mode) : seasonRP(mode) ? rpModeLabel(mode) : mode === "rp"
       ? tr(dependencies.rpChannelNames[room.channelName ?? ""] ?? "")
       : mode === "roadblock" ? tr("挡人模式")
         : mode === "brave" ? tr("勇者组队竞速赛")
@@ -285,7 +308,7 @@ function roomDetailsState(host: LobbyRoomStateHost, name: string,
         : mode === "brawl" ? tr(BRAWL_LABEL)
         : mode === "ordinary" ? room.mode === "team" ? tr("组队竞速赛") : tr("个人竞速赛")
           : mode === "item" ? tr(itemModeLabel(room.mode === "team"))
-          : tr("{team}{mode}{speed}", { team: room.mode === "team" ? tr("组队") : tr("个人"), mode: mode === "grip" ? tr("抓地") : tr("幽灵"), speed: room.speed === 4 ? tr("无限加速") : tr("赛") }) };
+          : tr("{team}{mode}{speed}", { team: room.mode === "team" ? tr("组队") : tr("个人"), mode: mode === "grip" ? tr("抓地") : tr("幽灵"), speed: room.speed === 4 ? tr("无限加速") : tr("赛") })) };
     case "changeRoomInfoNotPassword": return { visible: room.locked === false };
     case "changeRoomInfoPassword": return { visible: room.locked === true };
     // Web addition: the release says 等待中 whatever the phase, so a player who
@@ -306,8 +329,8 @@ function roomDetailsState(host: LobbyRoomStateHost, name: string,
       const text = dependencies.decodeChat(line.text, host.emotions).text;
       if (!text) return [];
       const color = line.playerId === host.playerId ? dependencies.colors.ownChat : dependencies.colors.otherChat;
-      const translated = line.playerId !== host.playerId ? translatedRoomChat(host, text) : undefined;
-      return [{ text: `${line.name}: ${text}`, color },
+      const translated = line.playerId !== host.playerId ? translatedRoomChat(host, line.sequence, text) : undefined;
+      return [{ text: `${line.name}: ${text}`, color, ...(onPhone(line) ? { phone: true } : {}) },
         ...(translated ? [{ text: `[AI] ${translated}`, color }] : [])];
     }) };
     case "트랙카드": return { paint: (canvas: PaintContext, rect: RoomRect) => {
@@ -381,6 +404,9 @@ function roomCommandState(host: LobbyRoomStateHost, name: string,
     case "autoCount": return { visible: host.countdownState().active,
       paint: (canvas: PaintContext, rect: RoomRect) =>
         host.countdown?.paint(canvas, rect, host.countdownState().elapsed) };
+    case "요일모드": return {
+      visible: specialMode(dependencies.gameplayMode(room))?.channel === "RotationMode",
+      disabled: disabled || !host.actions.rotationInfo, label: tr("模式信息"), action: host.actions.rotationInfo };
     case "teamChange": return { disabled: disabled || (!isHost && !!member?.ready),
       label: tr("选择队伍"), action: host.actions.team };
     case "카트": return { disabled: disabled ||

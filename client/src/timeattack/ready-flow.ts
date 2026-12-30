@@ -1,11 +1,12 @@
 import { tr } from "../i18n/locale";
 import type { MessengerLibrary } from "../ui/messenger-art";
 import { messengerTrayAlert } from "../ui/messenger-tray";
+import { watchRoomInvites, type InviteHost } from "./ready-room-invites";
 import { suspendMessengerWindow, toggleMessengerWindow, type MessengerWindowOptions } from "../ui/messenger-window";
 import { openReadyHouse } from "./ready-house";
 import type { ReadyShopController } from "./ready-shop";
 import { openReadyClub, type ReadyClubController } from "./ready-club";
-import { ensureReadyNoticer, openReadyFindRider, openReadyQuests, openReadyRewardBox, suspendReadyMenus,
+import { ensureReadyNoticer, openReadyFindRider, openReadyGiftBox, openReadyQuests, openReadyRewardBox, suspendReadyMenus,
   toggleReadyChat, toggleReadyNoticer, type ReadyMenusController } from "./ready-menus";
 import { openShopUnlessRacing } from "./ready-shop-guard";
 import { goReadyHome, openReadyHome, preloadReadyHome, syncReadyHome,
@@ -13,7 +14,7 @@ import { goReadyHome, openReadyHome, preloadReadyHome, syncReadyHome,
 import { startDuelRace, type ReadyDuelController } from "./ready-duel";
 import type { DuelRaceRequest } from "../ui/ready-missions";
 import { tellPlayer } from "../ui/game-popups";
-import { expandTrackChoices, visibleTrackId } from "../resources/track-duplicates";
+import { expandTrackChoices, findTrackChoice, visibleTrackId } from "../resources/track-duplicates";
 import { refreshTrackDisplaySettings } from "../resources/track-display-settings";
 
 /** The selection carried from the Ready screen into a single-player race. */
@@ -68,6 +69,7 @@ interface ReadyLibrary {
 }
 
 interface ReadyView {
+  missions?: import("../ui/ready-missions").ReadyMissionState;
   show(): void;
   freeze(): void;
   unfreeze(): void;
@@ -132,6 +134,7 @@ export interface ReadyFlowController {
   activeTrackSelect?: ReadyView;
   activeTimeAttackReady?: ReadyView;
   activeTaskbar?: Taskbar;
+  releaseRoomInvites?: () => void;
   activeWindowNotice?: NoticeWindow;
   readyToonEnvironment?: { dispose(): void };
   activeRandomGroup?: RandomTrackGroup;
@@ -145,7 +148,7 @@ export interface ReadyFlowController {
   startRaceFromReady(selection: ReadySelection, options: ReadyOptions): Promise<void>;
   openTrackSelect(selection: ReadySelection, options: ReadyOptions): Promise<void>;
   openGarage(selection: ReadySelection, options: ReadyOptions): void;
-  openGarageX(selection: ReadySelection, options: ReadyOptions): void;
+  openGarageX(selection: ReadySelection, options: ReadyOptions, initial?: import("./ready-garage").GarageDestination): void;
   openSettings(): void;
   openMultiplayer(): void;
   returnMultiplayerToSinglePlayer(): void;
@@ -283,13 +286,37 @@ export async function enterTimeAttackReady(
       onMessenger: () => {
         void toggleMessengerWindow({
           library: library as unknown as MessengerWindowOptions["library"], root: host.root,
+          currentRoomId: () => (controller as InviteHost).multiplayer?.currentRoomId,
           onHover: () => host.getInterfaceAudio()?.playHover(),
           onActivate: () => host.getInterfaceAudio()?.playClick(),
         }).catch(error => tellPlayer(host.hud,
           tr("好友聊天系统：{0}", { "0": error instanceof Error ? error.message : String(error) })));
       },
       onClub: () => { void openReadyClub(controller as unknown as ReadyClubController); },
+      onGiftBox: () => { void openReadyGiftBox(controller as ReadyMenusController); },
       onRewardBox: () => { void openReadyRewardBox(controller as ReadyMenusController); },
+      shortcuts: () => {
+        const view = (controller as ReadyHomeController).activeHome;
+        if (view?.page === "home") return view.lobby.shortcuts();
+      },
+      onRiderGuide: () => {
+        const home = controller as ReadyHomeController;
+        void goReadyHome(home, () => {
+          if (controller.multiplayer) return controller.returnMultiplayerToSinglePlayer();
+          if (controller.activeGarage) controller.returnGarageToReady();
+        }, "single").then(() => home.activeHome?.selectCategory("cat_trainingCenter"));
+      },
+      onQuit: async () => {
+        if (controller.multiplayer) return tellPlayer(host.hud, "请先离开多人游戏");
+        const { confirmGame } = await import("../ui/game-popups");
+        if (await confirmGame("结束", "退出游戏并返回登录界面？", "确定", "取消", {root:host.root}) && !controller.disposed)
+          await (await import("../app/account-startup")).logoutAccount(host.root);
+      },
+      onKartPass: () => {
+        void import("../season/screen").then(({ openSeason }) =>
+          openSeason(controller as import("./ready-lottery").ReadyLotteryController, "pass"))
+          .catch(error => tellPlayer(host.hud, String(error)));
+      },
       onQuest: () => { void openReadyQuests(controller as ReadyMenusController); },
       onNoticer: () => toggleReadyNoticer(controller as ReadyMenusController),
       onChat: () => toggleReadyChat(controller as ReadyMenusController),
@@ -300,6 +327,8 @@ export async function enterTimeAttackReady(
         suspendReadyMenus(controller as ReadyMenusController, !visible);
       },
     });
+    controller.releaseRoomInvites ??= watchRoomInvites(controller as InviteHost,
+      library as unknown as MessengerLibrary);
     ensureReadyNoticer(controller as ReadyMenusController);
 
     const view = await dependencies.loadReadyView({
@@ -380,6 +409,14 @@ export async function openTrackSelect(
   host.shell.openModal("track-select");
   try {
     const tracks = await library.timeAttackTrackCatalog();
+    const missions = controller.activeTimeAttackReady?.missions;
+    const data = missions?.data;
+    const duel = missions?.tab === "duel" ? data?.duel : undefined;
+    const scheduled = data?.duels?.length ? data.duels : data?.duel ? [data.duel] : [];
+    const duelTrackIds = new Set(scheduled.flatMap(event => {
+      const track = findTrackChoice(tracks, event.trackId);
+      return track ? [visibleTrackId(track.id, tracks)] : [];
+    }));
     let groups: RandomTrackGroup[] = [];
     let randomTrackNames = new Map<string, string>();
     try {
@@ -401,7 +438,8 @@ export async function openTrackSelect(
       library,
       root: host.root,
       tracks,
-      selectedTrackId: visibleTrackId(selection.trackId, tracks),
+      selectedTrackId: visibleTrackId(duel?.trackId ?? selection.trackId, tracks),
+      duelTrackIds, openDuelTab: !!duel,
       randomGroups: groups,
       randomTrackNames,
       selectedRandomGroupId: controller.activeRandomGroup?.id,
@@ -484,7 +522,7 @@ export async function resolveRandomSelection(
 ): Promise<ReadySelection> {
   const group = controller.activeRandomGroup;
   // A story race keeps its own track and leaves the time attack pool alone.
-  if (!group || selection.story || selection.aiRace) return selection;
+  if (!group || selection.story || selection.aiRace || selection.ranked) return selection;
   const library = controller.host.getLibrary();
   if (!library) throw new Error("随机赛道启动缺少资源库。");
   await refreshTrackDisplaySettings();

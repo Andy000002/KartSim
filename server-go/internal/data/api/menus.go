@@ -7,8 +7,10 @@ import (
 	"unicode/utf8"
 
 	"kartsim/internal/data/economy"
+	"kartsim/internal/data/lottery"
 	"kartsim/internal/data/messenger"
 	"kartsim/internal/data/quest"
+	"kartsim/internal/data/season"
 	"kartsim/internal/data/store"
 	"kartsim/internal/shared/apierr"
 )
@@ -170,6 +172,34 @@ func (a *API) quests(r *http.Request, accountID string) ([]questJSON, error) {
 		rows[i] = questJSON{Quest: q, Value: states[i].Value, CompletedAt: states[i].CompletedAt,
 			Locked: q.Pre != 0 && !done[q.Pre], PeriodStart: period.Start, PeriodEnd: period.End}
 	}
+	events, err := a.store.EventQuestStates(r.Context(), accountID, now)
+	if err != nil {
+		return nil, err
+	}
+	for _, q := range season.Data.Tasks {
+		progress, ok := events[q.ID]
+		if !ok {
+			continue
+		}
+		data := quest.Quest{ID: q.ID, Group: quest.GroupNormal, Reset: q.Reset, Kind: q.Kind, Target: q.Goal, Pre: q.Pre, Title: q.Name, Desc: q.Desc, Mission: q.Desc, Channels: []string{}, Rewards: []quest.Reward{}}
+		for _, sid := range q.Stocks {
+			for _, g := range season.Data.Rewards[sid].Items {
+				currency, _ := lottery.CurrencyOf(lottery.ItemKey{Category: g.Category, ItemID: g.ItemID})
+				data.Rewards = append(data.Rewards, quest.Reward{Name: g.Name, Category: g.Category, ItemID: g.ItemID, Days: g.Days, Count: g.Count, Currency: string(currency)})
+			}
+		}
+		if q.Emblem > 0 {
+			data.Rewards = append(data.Rewards, quest.Reward{Name: "徽章", Emblem: q.Emblem, Count: 1})
+		}
+		start, end := q.From, q.Until
+		if period := quest.PeriodOf(q.Reset, now); period.End > 0 {
+			start = max(start, period.Start)
+			if end == 0 || period.End < end {
+				end = period.End
+			}
+		}
+		rows = append(rows, questJSON{Quest: data, Value: progress.Value, CompletedAt: progress.CompletedAt, Locked: q.Pre > 0 && events[q.Pre].CompletedAt == 0, PeriodStart: start, PeriodEnd: end})
+	}
 	return rows, nil
 }
 
@@ -200,7 +230,7 @@ func (a *API) listQuests(w http.ResponseWriter, r *http.Request) error {
 type noticeJSON struct {
 	Title   string `json:"title"`
 	Message string `json:"message"`
-	Kind    string `json:"kind"` // "notice", "quest" or "rewardBox"
+	Kind    string `json:"kind"` // "notice", "quest", "giftBox" or "rewardBox"
 }
 
 // listNotices answers the current admin notices and the rider's reminders:
@@ -219,6 +249,13 @@ func (a *API) listNotices(w http.ResponseWriter, r *http.Request) error {
 	if count > 0 {
 		notices = append(notices, noticeJSON{Title: "奖励箱", Kind: "rewardBox",
 			Message: "奖励箱中有" + strconv.Itoa(count) + "个道具。|保管的道具在保管时间结束后将自动删除，请在到期前领取道具。"})
+	}
+	pending, err := a.store.IncomingGiftCount(ctx, account.ID)
+	if err != nil {
+		return err
+	}
+	if pending > 0 {
+		notices = append(notices, noticeJSON{Title: "礼物箱", Kind: "giftBox", Message: "有" + strconv.Itoa(pending) + "份礼物等待接收。|点击查看礼物箱。"})
 	}
 	rows, err := a.quests(r, account.ID)
 	if err != nil {

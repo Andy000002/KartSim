@@ -1,8 +1,10 @@
-import { loadMultiplayerModeImage } from "../multiplayer/mode-art.ts";
-import { resolveLocalizedPngPath } from "../resources/localized-png.ts";
-import { trackDisplayTitle } from "../resources/track-names.ts";
-import { tr as translateGeneratedLabel } from "../i18n/locale.ts";
+import { besidePhoneMark, HUD_MARK_STEP, phoneMarkPanel } from "../ui/phone-mark.ts";
+import { validDraws, sameDraw, rolledSlots } from "../multiplayer/season-rp.ts";
 import { resourceText } from "../i18n/locale.ts";
+import { tr as translateGeneratedLabel } from "../i18n/locale.ts";
+import { resolveLocalizedPngPath } from "../resources/localized-png.ts";
+import { loadMultiplayerModeImage } from "../multiplayer/mode-art.ts";
+import { trackDisplayTitle } from "../resources/track-names.ts";
 // Generated from the verified KartSim v39.11 release bundle.
 // Rebuild with: node tools/generate-modules.mjs
 // Stable minified names are retained for behavioral parity.
@@ -215,6 +217,7 @@ const BZ = [
   "mabi",
   "maple",
   "fengshen",
+  "panda",
 ];
 
 
@@ -413,6 +416,7 @@ async function Cw(n) {
 }
 
 const Yc = [
+  {code:20,groupId:"item:crazy:1",title:"疯狂随机",cardToken:"crazyRandom@zz"},
   {
     code: 3,
     groupId: "speed:hot1:1",
@@ -454,6 +458,13 @@ const Yc = [
     groupId: "speed:speedAll:0",
     title: "竞速随机",
     cardToken: "speedAllRandom_TimeAttack@zz",
+  },
+  {
+    // Not in the release's rooms: the league card of 计时赛.
+    code: 9,
+    groupId: "speed:clubSpeed:4",
+    title: "专业竞速随机",
+    cardToken: "leagueRandom_TimeAttack@zz",
   },
   {
     code: 8,
@@ -655,9 +666,10 @@ class Ew {
     }
   }
   show() {
-    ((this.element.hidden = !1),
-      this.render(),
-      this.options.root.append(this.element));
+    this.element.hidden = false;
+    this.render();
+    this.options.root.append(this.element);
+    if (!this.element.inert) this.canvas.focus({ preventScroll: true });
   }
   hide() {
     ((this.element.hidden = !0), this.buttons.reset());
@@ -665,8 +677,11 @@ class Ew {
   setEnabled(e) {
     ((this.enabled = e), this.render());
   }
-  setInert(e) {
-    ((this.element.inert = e), e && this.buttons.reset());
+  setInert(inert) {
+    const restore = this.element.inert && !inert && !this.element.hidden;
+    this.element.inert = inert;
+    if (inert) this.buttons.reset();
+    else if (restore && this.enabled) this.canvas.focus({ preventScroll: true });
   }
   setRooms(e, t, i, r, s = "ordinary") {
     this.disposed ||
@@ -1399,6 +1414,7 @@ class DQ {
           slot: f,
           playerId: p.playerId,
           name: a ? "kartsim" : o ? "KartSim" : p.name,
+          ...(!a && !o && p.phone ? { phone: !0 } : {}), // phone-mark
           rank: u.indexOf(p),
           ...g,
           red: f !== 2 && g.red,
@@ -1504,7 +1520,8 @@ class Bw {
             f = i.notices.find((v) => v.slot === Number(u));
           if (!f || Number(f.red) !== Number(h)) return { visible: !1 };
           if (d === "rid")
-            return { text: "", paint: (v, w) => NQ(v, w, f.name) };
+            return { text: "", paint: (v, w) => NQ(v, f.phone // phone-mark
+              ? besidePhoneMark(v, w, { family: VQ, size: 16, align: "left", verticalAlign: "center" }) : w, f.name) };
           if (d) return { text: d === "rank" ? String(f.rank) : f.text };
           const p = i.now - f.atMs;
           return {
@@ -3348,7 +3365,7 @@ function LJ(n, e, t, i) {
         s.finished && !s.local ? "#0000ff" : "black",
       );
       if (d) {
-        const f = a.x + n.nameRect.left + (s.rank > 9 ? 4 : 0), // brawl(lobby)
+        const f = a.x + n.nameRect.left + (s.rank > 9 ? 4 : 0) + (s.phone ? HUD_MARK_STEP - 3 : 0), // brawl(lobby), phone-mark
           p = n.nameRect.bottom - n.nameRect.top,
           v = a.y + n.nameRect.top + (p - d.height) / 2;
         r.push({
@@ -3370,6 +3387,8 @@ function LJ(n, e, t, i) {
           },
           uv: { left: 0, top: 0, right: 1, bottom: 1 },
         });
+        const mark = s.phone && phoneMarkPanel(o.tree.node, f + 2, v + d.height / 2); // phone-mark
+        mark && r.push(mark);
       }
     }),
     r
@@ -4891,35 +4910,14 @@ function $s(n) {
   return Math.trunc(n) >>> 0;
 }
 
-const Y00 = "web-rp-speed-v1",
-  gh = (n) => !!n && typeof n == "object" && !Array.isArray(n),
-  Vx = (n, e) =>
-    Number.isSafeInteger(n) && Number(n) >= e && Number(n) <= 65535;
-
-function ba(n, e) {
-  if (
-    !gh(n) ||
-    n.ruleset !== Y00 ||
-    typeof n.poolRevision != "string" ||
-    !/^[a-f0-9]{64}$/.test(n.poolRevision) ||
-    !gh(n.draws)
-  )
-    return !1;
-  const t = new Set(e);
-  return t.size !== e.length || Object.keys(n.draws).length !== t.size
-    ? !1
-    : Object.entries(n.draws).every(
-        ([i, r]) =>
-          t.has(i) && gh(r) && Vx(r.kartId, 1) && Vx(r.flyingPetId, 0),
-      );
-}
+function ba(n,e) { return validDraws(n,e); }
 
 function mI(n) {
   return {
     ruleset: n.ruleset,
     poolRevision: n.poolRevision,
     draws: Object.fromEntries(
-      Object.entries(n.draws).map(([e, t]) => [e, { ...t }]),
+      Object.entries(n.draws).map(([e, t]) => [e, structuredClone(t)]),
     ),
   };
 }
@@ -4933,13 +4931,12 @@ function t7(n, e) {
         Object.entries(n.draws).every(
           ([t, i]) =>
             Object.hasOwn(e.draws, t) &&
-            i.kartId === e.draws[t].kartId &&
-            i.flyingPetId === e.draws[t].flyingPetId,
+            sameDraw(i,e.draws[t]),
         );
 }
 
 function wI(n, e) {
-  const t = { ...n.itemIds, 3: e.kartId, 52: e.flyingPetId };
+  const t = { ...n.itemIds, ...rolledSlots(e) };
   for (const i of [10, 43, 44, 45, 46, 58, 59, 61, 68, 69, 71, 76, 77, 78])
     t[i] = 0;
   return {
@@ -4961,6 +4958,9 @@ const Pn = Symbol("speed-race-mode");
 
 function vI(n) {
   switch (n) {
+    case 68: return Object.freeze({ [Pn]: !0, modeId:n, kind:"ordinary", team:true });
+    case 7: case 8: case 50: case 51: case 67:
+      return Object.freeze({ [Pn]: !0, modeId:n, kind:"item", team:[7,51,67].includes(n) });
     case 1:
     case 3:
       return Object.freeze({
@@ -5005,6 +5005,7 @@ function vI(n) {
         kind: "lte",
         team: n === 47,
       });
+    case 27:
     case 2: // item-mode(lobby)
     case 4:
       return Object.freeze({ [Pn]: !0, modeId: n, kind: "item", team: n === 4 });
@@ -6237,8 +6238,7 @@ async function Ma(n, e) {
 }
 
 function LI(n, e, t, i, r, s, o = (a) => a) {
-  const a = e6(n, e, t, i),
-    c = e6(n, e, t, i, (l) => $20(l, s.stats, i));
+  const a = e6(n, e, t, i), c = e6(n, e, t, i, (l) => $20(l, s.stats, i));
   const final = o(c);
   return pcFlyingPetStartForces(final, s.stats) ?? W20(final, r, s.stats, [
     Math.fround(a.startForwardAccelItem - n.startForwardAccelItem),

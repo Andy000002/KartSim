@@ -20,10 +20,10 @@ HERE = ROOT / "webclone"
 # one broken area does not hide failures in the groups after it.
 TEST_GROUPS = [
     {"name": "webclone", "cwd": HERE, "commands": [
-        ["-m", "unittest", "test_diagnostics", "test_appearance", "test_serve_offline", "test_upstream_src", "test_run_tests", "test_launchers"],
+        ["-m", "unittest", "test_diagnostics", "test_appearance", "test_serve_offline", "test_mirror", "test_upstream_src", "test_run_tests", "test_launchers"],
     ]},
     {"name": "rl", "cwd": HERE / "rl", "commands": [
-        ["-m", "unittest", "test_race_options", "test_kart_build", "test_virtual_walls", "test_virtual_maps", "test_model_import", "test_train_farthest", "test_train_device", "test_ksv_reference", "test_process_lifetime", "test_panel_custom", "test_panel_kart", "test_panel_model_export", "test_panel_keys_export", "test_fingering", "test_panel_ksv", "test_panel_spectate", "test_ksv_library", "test_environment_check", "test_panel_updates", "test_panel_overview", "test_panel_replays", "test_panel_sections", "test_panel_partial_replay", "test_autopilot", "test_coach", "test_chain", "test_native_engine", "test_cross_track", "test_demos", "test_imitate"],
+        ["-m", "unittest", "test_race_options", "test_kart_build", "test_virtual_walls", "test_virtual_maps", "test_model_import", "test_train_farthest", "test_train_device", "test_ksv_reference", "test_process_lifetime", "test_panel_custom", "test_panel_kart", "test_panel_model_export", "test_panel_keys_export", "test_fingering", "test_panel_ksv", "test_panel_spectate", "test_ksv_library", "test_environment_check", "test_panel_updates", "test_panel_overview", "test_panel_replays", "test_panel_sections", "test_panel_partial_replay", "test_autopilot", "test_coach", "test_chain", "test_native_engine", "test_cross_track", "test_demos", "test_imitate", "test_no_link"],
         ["node", "test-panel-refresh.mjs"],
     ]},
     {"name": "live", "cwd": HERE / "live", "commands": [
@@ -33,6 +33,7 @@ TEST_GROUPS = [
         ["node", "test-live-hook.cjs", "watch-pin-repeat"],
         ["node", "test-live-hook.cjs", "countdown"],
         ["node", "test-live-hook.cjs", "build"],
+        ["node", "test-live-hook.cjs", "nolink"],
         ["node", "test-live-hook.cjs", "plain"],
         ["node", "test-live-hook.cjs", "record"],
         ["node", "test-live-clock.cjs"],
@@ -51,6 +52,7 @@ TEST_GROUPS = [
         ["node", "test-ksv-reference.cjs"],
         ["node", "test-ksv-start.cjs"],
         ["node", "test-weak-start.cjs"],
+        ["node", "test-no-link.cjs"],
         ["node", "test-ksv-merge.cjs"],
         ["node", "test-speed-tier.cjs"],
         ["node", "test-kart-build.cjs"],
@@ -69,6 +71,7 @@ TEST_GROUPS = [
         ["node", "test-race-audio.mjs"],
         ["node", "test-mechanic-track.mjs"],
         ["node", "test-key-track.mjs"],
+        ["node", "test-broadcast-hud.mjs"],
         ["node", "test-native-presentation.mjs"],
         ["node", "test-detail-policy.mjs"],
         ["node", "test-extras-state.mjs"],
@@ -94,6 +97,33 @@ TEST_GROUPS = [
         ["node", "section-topology.test.mjs"],
         ["node", "section-walls.test.mjs"],
         ["node", "section-work.test.mjs"],
+    ]},
+    {"name": "gpu-engine", "cwd": HERE / "gpu_engine" / "tests", "commands": [
+        ["-m", "unittest",
+         "test_frontier_explorer",
+         "test_mab_greedy",
+         "test_search",
+         "test_search_and_bridge",
+         "test_track_kart_and_engine",
+         "test_unified_search_and_cli"],
+    ]},
+    {"name": "gpu-cuda-native", "cwd": HERE / "bench" / "gpu" / "cuda_native", "commands": [
+        ["-m", "unittest",
+         "test_cpp_orchestrator_contract",
+         "test_cuda_native_parity_and_guards",
+         "test_cuda_static",
+         "test_megakernel_split",
+         "test_obstacles_port"],
+    ]},
+    {"name": "gpu-m4", "cwd": HERE / "bench" / "gpu" / "m4", "commands": [
+        ["-m", "unittest",
+         "test_cuda_native_rl_parity",
+         "test_gpu_engine",
+         "test_krollout_autoreset_accum",
+         "test_kuaila_kernel_parity",
+         "test_macro_obs_contract",
+         "test_multi_kart_map_parity",
+         "test_obs_projection_and_fp32"],
     ]},
     {"name": "setup-check", "cwd": ROOT, "commands": [
         ["setup_env.py", "--check"],

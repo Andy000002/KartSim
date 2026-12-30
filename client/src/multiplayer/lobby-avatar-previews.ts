@@ -1,3 +1,5 @@
+import { duoColors, isDuo } from "./rotation-rules";
+import { seasonRP } from "./season-rp";
 /** Lobby roster's character previews, emotion actions and renderer lifetime. */
 
 interface Equipment {
@@ -118,12 +120,13 @@ export class LobbyAvatarPreviews {
         this.pendingActions.delete(playerId);
       }
     }
-    const previewRoom = this.dependencies.gameplayMode(room) === "rp"
+    const mode = this.dependencies.gameplayMode(room);
+    const previewRoom = mode === "rp" || seasonRP(mode)
       ? { ...room, members: room.members.map(member => member.equipment
         ? { ...member, equipment: this.dependencies.rpEquipment(
           member.equipment, { kartId: 795, flyingPetId: 0 }) }
         : member) }
-      : room;
+      : isDuo(mode) ? { ...room, members: room.members.map(member => ({ ...member, duo: true })) } : room;
     this.slots.update(previewRoom);
   }
 
@@ -150,7 +153,8 @@ export class LobbyAvatarPreviews {
         throw new Error(`${member.name} 的装备资源未收录。`);
       }
       const appearance = await this.dependencies.loadAppearance(this.library,
-        equipment, team, kart.engineGrade, member.initial);
+        member.duo && team ? { ...equipment, itemIds: { ...equipment.itemIds, 70: duoColors[Number(team)-1]!.dyeId } } : equipment,
+        member.duo ? null : team, kart.engineGrade, member.initial);
       const preview = await this.dependencies.loadPreview(this.library,
         kart, character, environment, this.binding,
         this.dependencies.createParts(), "ready", appearance, undefined, true);

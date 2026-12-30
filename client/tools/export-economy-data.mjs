@@ -80,7 +80,7 @@ const KIND_TAB = {
   aura: ["equip", "aura"], skidMark: ["equip", "skidMark"], plate: ["equip", "plate"],
   uniform: ["equip", "etc"], decal: ["equip", "etc"], ridColor: ["equip", "etc"], slotBg: ["equip", "etc"],
   headPhone: ["equip", "etc"], rpLucciBonus: ["equip", "etc"], goItemSkinCard: ["equip", "etc"],
-  tachometer: ["equip", "etc"], slotChanger: ["equip", "etc"],
+  tachometer: ["equip", "etc"], slotChanger: ["equip", "etc"], card: ["equip", "etc"],
 };
 
 // Consumables the shop sells although the garage cannot equip them, by
@@ -88,7 +88,7 @@ const KIND_TAB = {
 // client/ITEM_MODE.md C.6). Only the ones the original sells on a current
 // card are listed (the 使用券 vouchers, stockCard.xml 3975/3976: 1/7/30
 // days for 10/45/140 点券); they never get estimated prices.
-const CONSUMABLE_CATEGORY = { slotChanger: 7 };
+const CONSUMABLE_CATEGORY = { slotChanger: 7, card: 23 };
 // itemCat2ShopCat.bml shopCat groups -> our tab (pcCafe/event groups 99xx are ignored).
 const BML_GROUP_TAB = { 8001: "character", 8002: "kartBody", 8003: "equip", 8004: "equip",
   8005: "equip", 8007: "equip" };
@@ -218,6 +218,7 @@ const currentRefs = currentCardRefs(shopCatRefs, cards);
 const consumables = new Map();
 for (const node of itemTable.children) {
   const category = CONSUMABLE_CATEGORY[node.name];
+  if (category === 23 && attr(node, "id") !== "4") continue; // 情书, shop card 288
   const itemId = Number(attr(node, "id"));
   if (category === undefined || !Number.isSafeInteger(itemId) || itemId <= 0) continue;
   const key = `${category}:${itemId}`;
@@ -231,7 +232,7 @@ for (const [key, entry] of consumables) {
   // on sale in stock.kml but on no card (the cards come from boxes).
   if (!(consumableOffers.get(key) ?? []).some(offer => offer.carded)) continue;
   if (!entry.internalId || !entry.name) { problem(`${key}: consumable without a name`); continue; }
-  if (shopItems.get(key)?.isAdditional) { problem(`${key}: a counted consumable on a card`); continue; }
+  if (entry.category !== 23 && shopItems.get(key)?.isAdditional) { problem(`${key}: a counted consumable on a card`); continue; }
   addSellable(entry);
   soldConsumables.add(key);
 }
@@ -294,6 +295,28 @@ const couple = coupleItems(sellable, stocks);
 const layout = layoutShop({ sellable, stocks, cards, shopCatRefs, offers: finalOffers, couple,
   label: shopLabel, problem });
 
+// Some release pages only promote bundles and event currencies. Keep the
+// standalone shop useful without attaching a bundle's price to a single item.
+const seasonalCards = {
+  new: ["3:1647", "3:1646", "3:1645", "3:1644", "3:1643", "3:1642", "3:1641", "3:1640", "3:1639",
+    "1:502", "1:503", "1:504", "1:505", "21:200", "21:201", "21:202", "52:137", "52:138"],
+  hotItem: ["1:2", "1:1", "3:1644", "3:1645", "1:503", "1:502", "21:201", "52:138"],
+  event: ["9:1509", "9:1512", "9:1513", "9:1515", "9:1516", "9:1517", "9:1518"],
+};
+for (const sub of layout.tabs.find(tab => tab.id === "recommand").subTabs) {
+  if (sub.cardItems.length) continue;
+  sub.cardItems = (seasonalCards[sub.id] ?? []).filter(key => sellable.has(key));
+  for (const key of sub.cardItems) {
+    layout.recommend.set(key, [...(layout.recommend.get(key) ?? []), sub.id]);
+    const mark = sub.id === "new" ? "new" : sub.id === "hotItem" ? "hot" : "";
+    const marks = new Set(layout.marks.get(key));
+    if (mark && !marks.has("new")) {
+      marks.add(mark);
+      layout.marks.set(key, ["new", "hot", "discount", "limited"].filter(m => marks.has(m)));
+    }
+  }
+}
+
 const items = [];
 for (const [key, entry] of sellable) {
   const [tab, subTab] = tabOf(entry);
@@ -302,7 +325,7 @@ for (const [key, entry] of sellable) {
   const offers = finalOffers.get(key).map(offer => ({ ...offer, ...layout.offerNotes.get(offer.offerId) }));
   items.push({
     category: entry.category, itemId: entry.itemId, kind: entry.kind, internalId: entry.internalId,
-    name: entry.name, desc: shop?.desc || undefined, tab, subTab,
+    name: entry.name, desc: [shop?.desc, [1,21,23,52].includes(entry.category) && shop?.effect].filter(Boolean).join("||") || undefined, tab, subTab,
     shopCategory: placement.shopCategory, shopSubCategory: placement.shopSubCategory,
     shopSubCategories: placement.shopSubCategories,
     engineGrade: entry.kind === "kart" ? entry.engineGrade : undefined,
@@ -404,7 +427,7 @@ const generatedFrom = `client/tools/export-economy-data.mjs over mirror/${manife
   `revision ${manifest.revision}: sellable set = rewrite garage catalog ` +
   `(loadTimeAttackGarageCatalog), offers from ${SOURCES.stocks}, ${SOURCES.cards}, ` +
   `${SOURCES.shopCat}, names ${SOURCES.items}, tabs checked against ${SOURCES.shopGroups}, ` +
-  `plus the item changer vouchers (${SOURCES.itemTable} <slotChanger>) on sale on a current card, ` +
+  `plus the love letter and item changer vouchers (${SOURCES.itemTable} <slotChanger>) on sale on a current card, ` +
   `shop layout from ${SOURCES.shopCat} (${layout.latest} for 推荐) with labels from ${SOURCES.shopStrings} ` +
   `and ${SOURCES.baseStrings}, starter from ${SOURCES.newRider} and ${SOURCES.newRiderDefaults}. ` +
   "Do not edit by hand.";

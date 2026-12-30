@@ -6,6 +6,7 @@ import { itemGameObjectKind } from "./track-object-admission";
 import { carriedHazards, loadHazardItemScenery } from "../item/hazard-scenery-items";
 import { invisibleTrackGeometry } from "../resources/moving-obstacle";
 import { trackMetadataOverride } from "../resources/track-overrides";
+import { manualGridStart, practiceCourse } from "../resources/manual-tracks";
 import { minimapProjection } from "../resources/minimap-projection";
 import { isXmasTrack, xmasTrackModelPath } from "../resources/xmas-theme";
 import { isCustomTrackId } from "../mapeditor/design";
@@ -22,6 +23,7 @@ function riderSchoolCourse(trackId: string): boolean {
 
 export interface TrackMapOwner {
   assetHost: {
+    mapLoadSignal?: AbortSignal;
     generationValue(): unknown;
     requireAsset(path: string): any;
     getLibrary(): any;
@@ -114,14 +116,15 @@ export function hazardSceneryObjects(model: any, course: { records: any[] }): an
  * dispose also drive the items. A failed item load leaves the carriers bare.
  */
 async function withCarriedHazardItems(renderScene: any, objects: any[], library: any,
-  environment: unknown, stageBinding: unknown, ops: TrackMapOps): Promise<any> {
+  environment: unknown, stageBinding: unknown, ops: Pick<TrackMapOps, "decodeModel" | "loadScene">,
+  signal?: AbortSignal): Promise<any> {
   const hazards = carriedHazards(objects);
   if (hazards.length === 0 || !library) return renderScene;
   let items;
   try {
-    items = await loadHazardItemScenery(library, hazards, renderScene, environment, stageBinding,
-      { decodeModel: ops.decodeModel, loadScene: ops.loadScene });
+    items = await loadHazardItemScenery(library, hazards, renderScene, environment, stageBinding, ops);
   } catch (error) {
+    signal?.throwIfAborted();
     console.warn("赛道道具陷阱载体上的道具模型载入失败", error);
     return renderScene;
   }
@@ -164,6 +167,20 @@ export async function loadTrackMap(
   }
   if (itemGame && (mode !== "speed-individual" || lte))
     throw new Error("道具赛地图只走 speed-individual 准入。");
+  // Archive reads can be shared with the room or the next race. Stop this
+  // race's decoding and scene assembly without cancelling those shared reads.
+  const signal = owner.assetHost.mapLoadSignal;
+  signal?.throwIfAborted();
+  const sceneOps: Pick<TrackMapOps, "decodeModel" | "loadScene"> = {
+    decodeModel(bytes) {
+      signal?.throwIfAborted();
+      return ops.decodeModel(bytes);
+    },
+    loadScene(model, library, path, metadata, options) {
+      signal?.throwIfAborted();
+      return ops.loadScene(model, library, path, metadata, signal ? { ...options, signal } : options);
+    },
+  };
   if (trackId === CITY_TRACK_ID) registerCityTrack();
   const generation = owner.assetHost.generationValue();
   // 冰河圣诞版: the ice tracks with a Christmas model race it (xmas-theme.ts).
@@ -171,14 +188,19 @@ export async function loadTrackMap(
     ? xmasTrackModelPath(owner.assetHost.getLibrary(), path, trackId) : undefined;
   if (xmasPath) path = xmasPath;
   const asset = owner.assetHost.requireAsset(path);
-  const library = owner.assetHost.getLibrary();
-  const indexedVariant = library?.files && resourceTracks(library).find(entry =>
+  if (asset.extension !== "1s") throw new Error("玩家地图必须来自原始 track.1s 资源。");
+  // Classify only the model just resolved by the resource host. Named
+  // variants must also have a matching entry in the mounted track index.
+  const indexedVariant = resourceTracks({ files: [asset] }).find(entry =>
     entry.id === trackId && entry.model.virtualPath === path);
-  if (asset.extension !== "1s" ||
-    (!/^(?:track|track_rvs|track_xmas|track_xmas_rvs)\.1s$/i.test(asset.name) && !indexedVariant))
-    throw new Error("玩家地图必须来自原始 track.1s 资源。");
+  if (!/^(?:track|track_rvs|track_xmas|track_xmas_rvs)\.1s$/i.test(asset.name)) {
+    const source = owner.assetHost.getLibrary();
+    if (!indexedVariant || !source?.files?.some((file: { virtualPath: string }) => file.virtualPath === path))
+      throw new Error("玩家地图必须来自原始 track.1s 资源。");
+  }
 
-  const model = ops.decodeModel(await asset.bytes());
+  const model = sceneOps.decodeModel(await asset.bytes());
+  const library = owner.assetHost.getLibrary();
   preparePracticeScene(model, trackId);
   const lteCoinSource = lte && library
     ? await ops.loadLteCoins(library, model) : undefined;
@@ -187,22 +209,26 @@ export async function loadTrackMap(
     throw new Error("道具赛地图缺少道具资源库。");
   const itemSources = itemGame
     ? await ops.loadItemGame!(library, model, trackId, xmasPath !== undefined) : undefined;
+  signal?.throwIfAborted();
   const [weather, warp] = await Promise.all([
     library ? ops.loadWeather(library, path) : undefined,
     library ? ops.loadWarp(library, path) : undefined,
   ]);
+  signal?.throwIfAborted();
   if (!weather) throw new Error(`${path} 缺少权威 weather config。`);
 
   const resourcePractice = !lte && !itemGame && Boolean(findTrackChoice<any>(
     await library?.timeAttackTrackCatalog?.() ?? [], trackId)?.resourceCategory);
+  signal?.throwIfAborted();
   const trainingCourse = riderSchoolCourse(trackId) ||
     (indexedVariant && extraTrackCategory({ ...indexedVariant, variant: "" }) === "resource:training");
   const course = ops.validateCourse(model, ops.assetProvenance(asset), mode, {
-    weather, warp, resourcePractice,
+    weather, warp, ...(resourcePractice ? { resourcePractice: true } : {}),
     p3553CourseSound: mode === "speed-individual" ||
       ops.resourceVersion("p3553") === "p3553",
     lteCoins: lteCoinSource !== undefined,
     ...(itemGame ? { itemGame: true } : {}),
+    ...(mode === "speed-individual" && practiceCourse(trackId) ? { practice: true } : {}),
     // 驾照考试 courses hand their tutorial route tags to the license race.
     ...(mode === "time-attack" && trainingCourse ? { riderSchool: true } : {}),
   });
@@ -210,21 +236,22 @@ export async function loadTrackMap(
   const dummySounds = mode === "speed-individual" ||
     ops.resourceVersion("p3553") === "p3553"
     ? ops.dummySounds(model) : [];
+  const roadExtent = trackMetadataOverride(trackId)?.roadExtent;
   const road = ops.extractRoad(model, mode, {
     forceReverse: brave ? brave.localTeam !== brave.forwardTeam : /_rvs$/i.test(trackId),
     // Keep the original CN extraction contract; imported boost/jump meshes use
     // their UV V orientation even when two vertices share the same U value.
-    consistentUvTangents: taiwanTrack(trackId) !== undefined,
+    ...(taiwanTrack(trackId) ? { consistentUvTangents: true } : {}),
     // 卡丁城 and 地图工坊 maps are wider than the release's 2 km road grid.
-    roadExtent: trackMetadataOverride(trackId)?.roadExtent,
-    practiceScene: PRACTICE_SCENE_IDS.has(trackId) ? trackId : undefined,
+    ...(roadExtent === undefined ? {} : { roadExtent }),
+    ...(PRACTICE_SCENE_IDS.has(trackId) ? { practiceScene: trackId } : {}),
   });
   const braveRoute = brave ? braveMapRoute(brave, model, road) : undefined;
   const deathmatchRoute = deathmatch ? deathmatchMapRoute(deathmatch, model, trackId) : undefined;
   // 驾照考试: the open course without a final gate (village_C005) ends at its last gate,
   // and the course's tutorial points name their hint scenes.
   const licenseCourse = mode === "time-attack" && trainingCourse;
-  if (licenseCourse) {
+  if (licenseCourse || practiceCourse(trackId)) {
     markLicenseGoal(road);
     alignLicenseFrames(road);
     alignLicenseSections(road);
@@ -277,7 +304,8 @@ export async function loadTrackMap(
   const hasRail = collisionTriangles.some((entry: any) =>
     !!ops.hasRail(entry.roadDescriptor));
   if (mode === "speed-individual" && course.records.some((record: any) =>
-    record.occurrence.kind === "route-surface" && ![
+    record.occurrence.kind === "route-surface" &&
+    !(resourcePractice && record.decision === "omit" && record.reason === "practice-script-omission") && ![
       "route-event-empty", "route-event-noop", "route-event-lensflare",
       "route-event-rain", "route-event-snow", "route-event-rail",
       "route-event-rail-rain", "route-event-shake", "route-event-wave",
@@ -288,6 +316,7 @@ export async function loadTrackMap(
     ? await Promise.all([
       ops.loadRailConfig(library), ops.loadRailCapture(library, path),
     ]) : [undefined, undefined];
+  signal?.throwIfAborted();
   if (hasRail && !railConfig)
     throw new Error(`${trackId} 包含 rail descriptor，但导入资源缺少权威 rail.bml。`);
 
@@ -295,6 +324,7 @@ export async function loadTrackMap(
     ? { id: trackId, cnTitle: trackId, laps: 1 }
     : await owner.assetHost.getLibrary()?.trackMetadata(trackId) ??
       trackMetadataOverride(trackId);
+  signal?.throwIfAborted();
   if (!originalMetadata)
     throw new Error(`${trackId} 缺少权威 track@zz.bml metadata。`);
   // Arena scores are server-owned. A lap target only satisfies the shared world shell;
@@ -317,7 +347,7 @@ export async function loadTrackMap(
   if (!readySource)
     throw new Error("TimeAttack 缺少 stage_common.rho/readyCamera.1s。");
   const readyCamera = ops.makeReadyCamera(
-    ops.decodeModel(await readySource.bytes()));
+    sceneOps.decodeModel(await readySource.bytes()));
 
   let renderScene: any, skydome: any, environment: any, scene: any;
   let warpNextCamera: any;
@@ -325,6 +355,7 @@ export async function loadTrackMap(
   try {
     const advertisements = await ops.loadAdvertisements(
       owner.assetHost.getLibrary(), metadata);
+    signal?.throwIfAborted();
     const currentLibrary = owner.assetHost.getLibrary();
     const matrixOnlyRoots = [...eventProjections.flatMap((projection: any) => {
       const candidates = ops.textureCandidates(projection.renderRoot).candidates;
@@ -334,6 +365,7 @@ export async function loadTrackMap(
         ? [projection.renderRoot] : [];
     }), ...itemRoots.matrixOnly];
     environment = await ops.loadEnvironment(owner.assetHost.getLibrary());
+    signal?.throwIfAborted();
     const additionalRoots = [
       ...admittedObjects.map((entry: any) => entry.renderRoot),
       ...eventProjections.map((entry: any) => entry.renderRoot),
@@ -341,19 +373,24 @@ export async function loadTrackMap(
       ...itemRoots.roots,
       ...sceneryObjects.map((object: any) => object.object),
     ];
-    renderScene = await ops.loadScene(model, owner.assetHost.getLibrary(),
+    const hiddenNodes = invisibleTrackGeometry([model.root.scene, ...additionalRoots]);
+    renderScene = await sceneOps.loadScene(model, owner.assetHost.getLibrary(),
       path, metadata, {
         additionalRoots,
         matrixOnlyRoots,
-        hiddenNodes: invisibleTrackGeometry([model.root.scene, ...additionalRoots]),
+        ...(hiddenNodes.size ? { hiddenNodes } : {}),
         rootPoseOverrides,
         advertisementSources: advertisements,
         environment,
         stageBinding,
         advanceEnvironment: false,
       });
-    renderScene = await withCarriedHazardItems(renderScene, sceneryObjects,
-      owner.assetHost.getLibrary(), environment, stageBinding, ops);
+    signal?.throwIfAborted();
+    if (sceneryObjects.length) {
+      renderScene = await withCarriedHazardItems(renderScene, sceneryObjects,
+        owner.assetHost.getLibrary(), environment, stageBinding, sceneOps, signal);
+      signal?.throwIfAborted();
+    }
     warpNextCamera = ops.warpNextCamera(model, renderScene);
     if (mode === "speed-individual" && warp?.inType !== "fairy" &&
       course.records.some((record: any) =>
@@ -361,7 +398,7 @@ export async function loadTrackMap(
       throw new Error(`${trackId} 缺少 warpnextcamera_cam；多人传送镜头不能复用旧镜头。`);
     const skySource = owner.assetHost.getLibrary()?.findSibling(path, ["skydome.1s"]);
     if (skySource) {
-      skydome = await ops.loadScene(ops.decodeModel(await skySource.bytes()),
+      skydome = await sceneOps.loadScene(sceneOps.decodeModel(await skySource.bytes()),
         owner.assetHost.getLibrary(), skySource.virtualPath, metadata, {
           cameraCentered: true,
           advertisementSources: advertisements,
@@ -370,6 +407,7 @@ export async function loadTrackMap(
           stageBinding,
           advanceEnvironment: false,
         });
+      signal?.throwIfAborted();
       ops.configureSkydome(skydome.object);
     }
     scene = renderScene.object;
@@ -402,7 +440,7 @@ export async function loadTrackMap(
       sections: road.sections,
       firstSection: road.firstSection,
       lastSection: road.lastSection,
-      start: deathmatchRoute?.starts[0] ?? road.start,
+      start: deathmatchRoute?.starts[0] ?? manualGridStart(trackId, road.start),
       lapTarget: metadata.laps,
       ...(braveRoute ? { brave: braveRoute } : {}),
       ...(deathmatchRoute ? { deathmatch: deathmatchRoute } : {}),

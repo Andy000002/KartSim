@@ -17,6 +17,7 @@ import (
 	"kartsim/internal/data/cache"
 	"kartsim/internal/data/store"
 	"kartsim/internal/shared/apierr"
+	"kartsim/internal/shared/competition"
 	"kartsim/internal/shared/contract"
 	"kartsim/internal/shared/rewards"
 )
@@ -487,6 +488,8 @@ func settlementFromRequest(request contract.RaceSettlement, now int64) (store.Se
 			return store.Settlement{}, false
 		}
 		settlement.Results = append(settlement.Results, store.SettledResult{
+			Left: result.Left, Kart: teams[result.PlayerID].kart, Balloon: teams[result.PlayerID].balloon,
+			WaterUses: min(250, max(0, result.WaterUses)), WaterHits: min(1000, max(0, result.WaterHits)), RocketHits: min(250, max(0, result.RocketHits)), Boosts: min(500, max(0, result.Boosts)),
 			PlayerID:  result.PlayerID,
 			AccountID: result.AccountID,
 			Name:      name,
@@ -525,8 +528,9 @@ const maxRaceDistanceMeters = 200_000
 
 // rosterCareer is what the careers need of one roster member.
 type rosterCareer struct {
-	team   int  // 1 or 2 in a team race, else 0
-	camera bool // a replay camera (item category 12) is equipped
+	kart, balloon int
+	team          int  // 1–4 in a team race, else 0
+	camera        bool // a replay camera (item category 12) is equipped
 }
 
 // raceClass sets what the careers need to classify a race (a team race, an
@@ -537,8 +541,11 @@ type rosterCareer struct {
 func raceClass(settlement *store.Settlement, request contract.RaceSettlement) map[string]rosterCareer {
 	var snapshot struct {
 		Race struct {
-			ChannelName string `json:"channelName"`
-			WinningTeam int    `json:"winningTeam"`
+			TierSeason  int
+			TierAt      int64
+			RP          *competition.RPDraws `json:"rp"`
+			ChannelName string               `json:"channelName"`
+			WinningTeam int                  `json:"winningTeam"`
 			Roster      []struct {
 				PlayerID  string `json:"playerId"`
 				Team      *int   `json:"team"`
@@ -549,18 +556,26 @@ func raceClass(settlement *store.Settlement, request contract.RaceSettlement) ma
 		} `json:"race"`
 	}
 	_ = json.Unmarshal(request.Snapshot, &snapshot)
+	if s := competition.TierByID(snapshot.Race.TierSeason); s != nil && s.Mode == request.Gameplay && s.Game().Channel == snapshot.Race.ChannelName && request.Mode == "individual" {
+		settlement.Tier = true
+		settlement.TierSeason = s.ID
+		settlement.TierAt = snapshot.Race.TierAt
+	}
+	settlement.Rotation = snapshot.Race.ChannelName == competition.RotationChannel && competition.IsRotation(request.Gameplay)
 	settlement.Team = request.Mode == "team"
 	settlement.Infinite = strings.HasSuffix(snapshot.Race.ChannelName, "Infinit")
 	// Item races (道具个人赛 / 组队道具赛): the gameplay item, in the
 	// itemIndiCombine / itemTeamCombine channels.
-	settlement.Item = request.Gameplay == "item" || strings.HasPrefix(snapshot.Race.ChannelName, "item")
-	if snapshot.Race.WinningTeam == 1 || snapshot.Race.WinningTeam == 2 {
+	settlement.Item = competition.IsSpecialItem(request.Gameplay) || request.Gameplay == "item" || request.Gameplay == competition.ItemRP || request.Gameplay == competition.TierItem || strings.HasPrefix(snapshot.Race.ChannelName, "item")
+	maxTeam := competition.Teams(request.Gameplay)
+	if snapshot.Race.WinningTeam >= 1 && snapshot.Race.WinningTeam <= maxTeam {
 		settlement.WinningTeam = snapshot.Race.WinningTeam
 	}
 	members := make(map[string]rosterCareer, len(snapshot.Race.Roster))
 	for _, member := range snapshot.Race.Roster {
-		entry := rosterCareer{camera: member.Equipment.ItemIDs["12"] > 0}
-		if member.Team != nil && (*member.Team == 1 || *member.Team == 2) {
+		snapshot.Race.RP.Apply(member.PlayerID, member.Equipment.ItemIDs)
+		entry := rosterCareer{kart: member.Equipment.ItemIDs["3"], balloon: member.Equipment.ItemIDs["9"], camera: member.Equipment.ItemIDs["12"] > 0}
+		if member.Team != nil && *member.Team >= 1 && *member.Team <= maxTeam {
 			entry.team = *member.Team
 		}
 		members[member.PlayerID] = entry
@@ -586,6 +601,7 @@ func (a *API) saveRace(w http.ResponseWriter, r *http.Request) error {
 	// The daily caps count against the data service's own Beijing day, never
 	// the node-supplied finish time: a backdated settlement would otherwise
 	// find a fresh cap on every past day.
+	settlement.ReceivedAt = now.UnixMilli()
 	settlement.RewardDay = rewards.BeijingDay(now)
 	if age := time.Duration(now.UnixMilli()-settlement.CreatedAt) * time.Millisecond; age > staleSettlement {
 		if len(request.Rewards) > 0 {
@@ -594,6 +610,7 @@ func (a *API) saveRace(w http.ResponseWriter, r *http.Request) error {
 				"rewards", len(request.Rewards))
 		}
 	} else {
+		settlement.SeasonVerified = true
 		settlement.Rewards = a.raceRewards(request)
 	}
 	duplicate, credited, err := a.store.SaveSettlement(r.Context(), settlement)
@@ -619,6 +636,13 @@ func (a *API) saveRace(w http.ResponseWriter, r *http.Request) error {
 // race (a refused settlement would lose its results too). The rates are the
 // ones the node reports it showed (settlementRate), else the configured ones.
 func (a *API) raceRewards(request contract.RaceSettlement) []store.SettledReward {
+	var snapshot struct{ Race json.RawMessage }
+	_ = json.Unmarshal(request.Snapshot, &snapshot)
+	finishers := map[string]bool{}
+	for _, r := range request.Rewards {
+		finishers[r.PlayerID] = r.Finished
+	}
+	extra := rewards.RaceBonuses(request.RaceID, request.Mode == "team", snapshot.Race, finishers)
 	var credits []store.SettledReward
 	var expRate, lucciRate float64
 	ratesChosen := false
@@ -645,12 +669,14 @@ func (a *API) raceRewards(request contract.RaceSettlement) []store.SettledReward
 			lucciRate = a.settlementRate(request, "lucci", request.LucciRate, a.rates.Lucci)
 			ratesChosen = true
 		}
+		base := extra[reward.PlayerID].Apply(rewards.Reward{Exp: int64(reward.Exp), Lucci: int64(reward.Lucci)})
 		credits = append(credits, store.SettledReward{
 			AccountID: reward.AccountID,
-			Exp:       rewards.ApplyRate(int64(reward.Exp), expRate),
+			Exp:       rewards.ApplyRate(base.Exp, expRate),
 			// The bonus is credited as earned, without the rate.
-			Lucci:    rewards.ApplyRate(int64(reward.Lucci), lucciRate) + int64(bonus),
-			Finished: reward.Finished,
+			Lucci:      rewards.ApplyRate(base.Lucci, lucciRate) + int64(bonus),
+			BonusLucci: int64(bonus),
+			Finished:   reward.Finished,
 		})
 	}
 	return credits

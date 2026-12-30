@@ -1,5 +1,7 @@
 import { licenseItemsOf } from "../license/license-item-race";
+import { updateStoryCourse, type StoryCourseStage } from "../story/story-course";
 import { failLicenseCourseOut, type LicenseCourseOutStage } from "../license/license-mission";
+import { rankedRaceOf } from "./ranked-race";
 import { aiRaceOf, captureAIResult, type AIRaceResultHost } from "./ai-race";
 
 interface RouteProgress { lap: number }
@@ -107,6 +109,15 @@ export function updateTimeAttackDriving(
 
   const previousRoute = host.getTrack().getRouteState(host.getPhysics());
   const lapTarget = host.getTrack().data.lapTarget ?? Number.MAX_SAFE_INTEGER;
+  const clock = host.session.lifecycle;
+  if (clock.phase === 2 && clock.startAtMs !== undefined && effectiveNowMs - clock.startAtMs > 600_000) {
+    const ranked = rankedRaceOf(host.session.selection);
+    if (ranked?.competitive && clock.forceFinish) {
+      ranked.timedOut = true;
+      host.handleTimeAttackActions(clock.forceFinish(rawNowMs, { failed: true }), rawNowMs);
+      return;
+    }
+  }
   const actions = host.session.lifecycle.tick({
     rawNowMs,
     routeProgress: previousRoute.lap,
@@ -148,6 +159,7 @@ export function updateTimeAttackDriving(
   if (licenseItems?.consumeSlotChangerSound()) host.audio.interfaceAudio?.playSlotChanger();
   const { schedule, route } = host.session.coordinator.run(effectiveNowMs, drivingSnapshot);
   if (ai && host.session.lifecycle.phase === 2) ai.cursor++;
+  updateStoryCourse(stage as unknown as StoryCourseStage, rawNowMs);
   host.updateTimeAttackRoute(rawNowMs, previousRoute.lap, route.lap);
   if (host.session.lifecycle.phase >= dependencies.countdownPhase &&
       host.session.lifecycle.phase <= dependencies.finishAcceptedPhase) {

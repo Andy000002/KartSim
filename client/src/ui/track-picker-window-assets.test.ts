@@ -112,7 +112,7 @@ function withFakeBrowser<T>(run: () => Promise<T>): Promise<T> {
   return run().finally(() => Object.assign(target, previous));
 }
 
-type Fault = "none" | "random-image" | "missing-main" | "duplicate-main" |
+type Fault = "none" | "duel" | "panda" | "random-image" | "missing-main" | "duplicate-main" |
   "wrong-config-owner" | "missing-random-theme" | "invalid-xml" | "extra-korea";
 
 function fixture(fault: Fault = "none") {
@@ -120,14 +120,16 @@ function fixture(fault: Fault = "none") {
   const encoder = new TextEncoder();
   const decoder = new TextDecoder();
   const config = node("Config", {}, [node("themeTabOrder", {}, [
+    ...(fault === "panda" ? [node("theme", { id: "panda" })] : []),
     node("theme", { id: "mabi", icon: "mabiIcon" }),
     ...(fault === "missing-random-theme" ? [] : [
       node("theme", { id: "1024", icon: "randomIcon" }),
     ]),
-    node("theme", { id: "1025", icon: "hiddenIcon" }),
+    node("theme", { id: "1025", icon: fault === "duel" ? "duel" : "hiddenIcon", stringKey:"themeDuel" }),
     node("theme", { id: "maple", icon: "mapleIcon" }),
   ])]);
   const localBag = node("Bag", {}, [
+    node("k",{n:"themeDuel"},[node("m",{c:"cn",v:"赛道对决"})]),
     node("k", { n: "themeMabinogi" }, [node("m", { c: "cn", v: "马比诺基" })]),
     node("k", { n: "themeMapleStory" }, [node("m", { c: "cn", v: "冒险岛" })]),
     ...(fault === "extra-korea" ? [
@@ -148,7 +150,7 @@ function fixture(fault: Fault = "none") {
       node("Panel", { name: "randomRadioButton" }),
     ])],
     ["dialog2_/selectTrackEx/themeTemplate.bml", node("ThemeTemplate")],
-    ["dialog2_/selectTrackEx/trackThumbCard@zz.bml", node("CardTemplate")],
+    ["dialog2_/selectTrackEx/trackThumbCard@zz.bml", node("CardTemplate",{},[node("Panel",{name:"duelMark",texture:"timeAttack_match_iconVS_on"})])],
     ["gui_/monocoque/config.bml", node("GuiConfig")],
     ["gui_/monocoque/frame.bml", node("Frames", {}, [
       node("NoFrame", {}, [node("Normal", { texture: "none" })]),
@@ -177,8 +179,12 @@ function fixture(fault: Fault = "none") {
       // Baseline fixtures only contain the configured native themes. Missing
       // optional artwork probes are separate from the native request parity.
       const supplemental = Object.keys(THEME_TITLES).some(id => path === `dialog2_/selectTrackEx/${id}_1.png`);
-      if (supplemental && !(fault === "extra-korea" && path.endsWith("/korea_1.png"))) return [];
+      if (supplemental && !(fault === "panda" && /\/(?:panda|transFormer)_1\.png$/.test(path)) &&
+          !(fault === "extra-korea" && path.endsWith("/korea_1.png"))) return [];
       requests.push(`candidate:${path}`);
+      if (fault === "duel" && path.endsWith("config@cn.bml")) return [source(path, "season_catalog.rho")];
+      if (fault === "panda" && path.endsWith("config@cn.bml")) return [source(path, "client_update.rho")];
+      if (fault === "panda" && path.endsWith("panda_1.png")) return [source(path, "dialog2_selectTrackEx_panda.rho")];
       if (fault === "missing-main" && path.endsWith("trackSelect_img_mainBG.png")) return [];
       if (fault === "random-image" && path.includes("popup_bg_tracklist_title.png")) return [];
       if (path.endsWith("@cn.png") || path.endsWith("@zz.png") || path.endsWith(".png") ||
@@ -281,6 +287,19 @@ test("Korea artwork outside the packaged tab order is available only for a candi
     assert.deepEqual(trackPickerThemesForTracks(assets.themes, [], assets.supplementalThemes), assets.themes);
   }));
 
+test("updated picker loads Panda and restores the Transformers tab for mounted tracks", async () =>
+  withFakeBrowser(async () => {
+    const { library, dependencies, requests } = fixture("panda");
+    const { assets } = await loadTrackPickerWindowAssets(library, [], dependencies);
+    assert.deepEqual(assets.themes.map(theme => theme.id), ["panda", "mabi", "maple"]);
+    assert.equal(assets.themes[0]?.title, "熊猫");
+    const tracks = [{ id: "transFormer_R01", title: "赛博坦", theme: "transFormer", gameType: "speed" }];
+    const tabs = trackPickerThemesForTracks(assets.themes, tracks, assets.supplementalThemes);
+    assert.equal(tabs.find(theme => theme.id === "transFormer")?.title, "变形金刚");
+    assert.ok(requests.includes("bytes:dialog2_/selectTrackEx/transFormer_1.png"));
+    assert.ok(requests.includes("bytes:dialog2_/selectTrackEx/panda_1.png"));
+  }));
+
 test("missing and duplicate required resources reject as in the release", async () =>
   withFakeBrowser(async () => {
     for (const fault of ["missing-main", "duplicate-main", "wrong-config-owner", "invalid-xml"] as const) {
@@ -330,4 +349,18 @@ test("same-container card selection and optional secondary node search match rel
       })();
       assert.equal(actual, releaseValue);
     }
+  }));
+
+test("active duel exposes the configured tab and the original track card VS marker", async () =>
+  withFakeBrowser(async () => {
+    const {library,dependencies,requests} = fixture("duel");
+    const {assets}=await loadTrackPickerWindowAssets(library,[],dependencies,true);
+    assert.deepEqual(assets.themes.map(theme=>theme.id), ["mabi","1025","maple"]);
+    assert.equal(assets.themes[1]?.title,"赛道对决");
+    assert.ok(assets.duelMark);
+    assert.ok(requests.some(path=>path.endsWith("/duel_1.png")));
+    assert.ok(requests.some(path=>path.endsWith("/timeAttack_match_iconVS_on.png")));
+    const ordinary=await loadTrackPickerWindowAssets(library,[],dependencies);
+    assert.equal(ordinary.assets.duelMark,undefined);
+    assert.ok(ordinary.assets.themes.every(theme=>theme.id!=="1025"));
   }));

@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { loadItemCatalog } from "../item/item-catalog";
+import { ITEM_CONTAINERS, loadMirrorLibrary } from "../item/item-test-fixtures";
 import { decodePngRgba } from "../resources/png-decoder";
 import { loadItemDescriptions, loadItemHudAssets, type HudImage, type HudNode,
   type ItemHudAssetDependencies, type ItemHudAssets } from "./item-hud-assets";
@@ -213,6 +215,29 @@ test("全体受击记录：队伍底图与文字颜色、被挡图标、3 秒后
     itemStateTotalNotice: false } }), []);
 });
 
+test("手机玩家：受击提示与受击记录的名字前有手机标识", () => {
+  const known = globalThis.document;
+  const context = { save() {}, restore() {}, translate() {}, scale() {}, beginPath() {}, roundRect() {}, fill() {},
+    getImageData: (_x: number, _y: number, width: number, height: number) => ({ data: new Uint8ClampedArray(width * height * 4) }) };
+  globalThis.document = { createElement: () => ({ getContext: () => context }) } as unknown as Document;
+  try {
+    const log = [{ attacker: "手机", victim: "电脑", itemIdx: 7, failed: false, attackerPhone: true, at: 100 },
+      { attacker: "电脑", victim: "手机", itemIdx: 7, failed: false, victimPhone: true, at: 50 }];
+    const commands = frame({ log, notices: [{ kind: "bad", itemIdx: 7, text: "手机", phone: true, at: 100 },
+      { kind: "good", itemIdx: 7, text: "电脑", at: 100 }] }, 1200);
+    const marks = commands.flatMap((command, index) => command.textureName === "phoneMark"
+      ? [{ mark: command, name: commands[index - 1]! }] : []);
+    assert.deepEqual(marks.map(({ name }) => name.textureName), ["text:手机", "text:手机", "text:手机"]);
+    for (const { mark, name } of marks) {
+      assert.equal(mark.worldRect.right, name.worldRect.left - 1);
+      assert.equal(mark.worldRect.bottom - mark.worldRect.top, 18);
+      assert.equal(mark.alpha, name.alpha);
+    }
+  } finally {
+    globalThis.document = known;
+  }
+});
+
 test("道具说明卡：先名称、图标与 Ctrl，再说明；按槽数选气泡、可关闭", () => {
   // itemInfoCard: itemName (10 16 135 62), itemIcon (135 16 181 62), ctrl (188 16 239 67) at adjust 25 115.
   const card = assets.infoCard;
@@ -336,6 +361,29 @@ class RecordingRenderer {
   render() { this.renders++; }
   dispose() { this.disposed = true; }
 }
+
+test("更新包的炫金导弹在道具说明卡显示中文名、图标和减速说明", async () => {
+  const merged = await loadMirrorLibrary([...ITEM_CONTAINERS, "stage_common.rho", "stage_speedIndiGame.rho",
+    "gui_windowTemplate.rho"]);
+  const catalog = await loadItemCatalog(merged);
+  const hud = await ItemHud.load(merged, { ...assetDeps, createRenderer: () => new RecordingRenderer(),
+    createTextCanvas: () => fakeCanvas() }, { itemIds: [139], describe(idx) {
+      const item = catalog.get(idx);
+      return item && { name: item.title, description: item.description };
+    } });
+  try {
+    hud.infoCardSeen = true;
+    hud.setState({ ...emptyItemHudState(3), infoCard: { itemIdx: 139 } });
+    hud.update(0);
+    assert.ok(names(hud.commands).includes("text:炫金导弹"));
+    assert.equal(hud.noticeIcons.get(139)?.width, 45);
+    assert.ok(names(hud.commands).includes("notice139"));
+    hud.update(ITEM_INFO_HEAD_MS);
+    assert.ok(names(hud.commands).includes("text:发射导弹攻击对手\n遮挡对手视野并使车辆减速"));
+  } finally {
+    hud.dispose();
+  }
+});
 
 test("ItemHud：载入原版资源、喂状态、渲染与释放", async () => {
   RecordingRenderer.created = [];

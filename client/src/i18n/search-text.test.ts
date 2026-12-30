@@ -32,7 +32,7 @@ test("the item window searches in either script", () => {
 test("the shop lists pets and flying pets in their own tabs", () => {
   const index = new ShopIndex(parseShopCatalog(JSON.parse(readFileSync(
     new URL("../../../server-go/internal/data/economy/catalog.json", import.meta.url), "utf8"))));
-  for (const [kind, count] of [["flyingPet", 126], ["pet", 203]] as const) {
+  for (const [kind, count] of [["flyingPet", 128], ["pet", 203]] as const) {
     const list = index.list("character", kind);
     assert.equal(list.length, count);
     assert.ok(list.every(entry => entry.item.kind === kind));

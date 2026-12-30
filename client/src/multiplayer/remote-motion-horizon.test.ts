@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { REMOTE_EXTRAPOLATION_LIMIT_MS, RemoteMotionPredictor,
+import { REMOTE_EXTRAPOLATION_LIMIT_MS, REMOTE_SPIN_ACCELERATION_LIMIT, RemoteMotionPredictor,
   type RemoteMotionSnapshot } from "./remote-motion";
 import type { RailMatrix } from "../driving/rail-frame";
 
@@ -156,5 +156,42 @@ test("continuous 64ms packets retain the released float32 force and orientation 
       velocity: [1.2140800952911377, 0.09296000003814697, -0.3964799642562866],
       angularVelocity: [0.3025258481502533, -0.1932562291622162, 0.09677283465862274],
     });
+  }
+});
+
+test("a hit's torque in one sample does not spin the kart until the next packet", () => {
+  const spinAfter = (torque: [number, number, number]) => {
+    const predictor = new RemoteMotionPredictor(100, [
+      { x: 0.12, y: 0, z: 0 }, { x: 0, y: 0.12, z: 0 }, { x: 0, y: 0, z: 0.12 }]);
+    predictor.receive(snapshot({ angularVelocity: [0, 0, 0], vector5C: [0, 0, 0], vector68: torque }), 1_000, 1_000);
+    predictor.update(1_100, moving);
+    return predictor.copyPose()!.angularVelocity[2];
+  };
+  assert.ok(Math.abs(spinAfter([0, 0, 100]) - 100 * 0.12 * 0.1) < 1e-5, "ordinary steering is untouched");
+  assert.ok(Math.abs(spinAfter([0, 0, 8_000]) - REMOTE_SPIN_ACCELERATION_LIMIT * 0.1) < 1e-5);
+});
+
+test("the replaced snapshot's age is what it was predicted for", () => {
+  const predictor = makePredictor(snapshot(), 1_040);
+  assert.equal(predictor.replacedAge, 0, "nothing was replaced");
+  for (let now = 1_040; now <= 1_500; now += 20) predictor.update(now, moving);
+  predictor.receive(snapshot(), 1_470, 1_510);
+  assert.equal(predictor.replacedAge, 510);
+  // A second packet in the same frame replaces one that was never drawn.
+  predictor.receive(snapshot(), 1_505, 1_510);
+  assert.equal(predictor.replacedAge, 510);
+  predictor.clear();
+  assert.equal(predictor.replacedAge, 0);
+});
+
+test("a crash impulse is not reapplied, and normal acceleration has one budget per packet", () => {
+  for (const [acceleration, expected] of [[500, 0], [120, 12], [25, 12], [10, 6]] as const) {
+    const predictor = makePredictor(snapshot({
+      position: [0, 0, 0], linearVelocity: [0, 0, 0], vector5C: [2.5 * acceleration, 0, 0],
+    }));
+    for (let now = 1_040; now < horizonTick; now += 16) predictor.update(now, moving);
+    predictor.update(horizonTick, moving);
+    assert.ok(Math.abs(predictor.velocity[0] - expected) < 1e-4,
+      `acceleration ${acceleration} produced ${predictor.velocity[0]} m/s`);
   }
 });

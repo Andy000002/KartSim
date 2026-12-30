@@ -4,6 +4,8 @@ import { createRequire } from "node:module";
 import test from "node:test";
 
 import { decodeBinaryXml } from "../codecs/binary-xml";
+import { UPDATE_TABLES } from "../codecs/client-update";
+import { loadMirrorLibrary } from "../item/item-test-fixtures";
 import { decodePngRgba } from "../resources/png-decoder";
 import { openMirrorLibrary, releaseSourcePath, type MirrorLibrary } from "./item-hud-test-support";
 import {
@@ -133,6 +135,25 @@ test("道具赛槽位：任意道具图标、发行版几何与 2/3 槽", async 
   assert.deepEqual(itemSlotIconRect(definition, 2, 3), { left: 28, top: 28, right: 92, bottom: 92 });
 });
 
+test("火箭炮的剩余发数使用原版数字，跟随换位，倒计时优先", async () => {
+  const definition = await loadItemSlotDefinition(library, "normal", deps);
+  await definition.resources.prepare([15, 7]);
+  const commands = (progress: number, countdownMs?: number) =>
+    buildItemSlotCommands(definition, [15, 7], [], 0, 0, progress, { rounds: [4, 0], countdownMs });
+  for (const progress of [0, 0.5, 1]) {
+    const frames = commands(progress);
+    const icon = frames.find(cmd => cmd.textureName === "item15")!.worldRect;
+    const digit = frames.at(-1)!;
+    assert.equal(digit.textureName, "미사일숫자");
+    assert.equal(digit.uv.left, Math.fround(4 / 10));
+    assert.equal(digit.worldRect.right, Math.floor(icon.right));
+    assert.equal(digit.worldRect.bottom, Math.floor(icon.bottom));
+  }
+  const countdown = commands(1, 1900).filter(cmd => cmd.textureName === "미사일숫자");
+  assert.equal(countdown.length, 1);
+  assert.equal(countdown[0]!.uv.left, Math.fround(2 / 10));
+});
+
 test("道具赛 3 槽的换位动画、锁定遮罩与倒计时", async () => {
   const definition = await loadItemSlotDefinition(library, "normal", deps);
   await definition.resources.prepare([5, 7, 9]);
@@ -182,6 +203,16 @@ test("图标缺失与加载中只画槽框", async () => {
   const second = buildItemSlotCommands(definition, [111, 39], [], 0, 0, undefined, {});
   assert.deepEqual(second.map(command => command.textureName), ["slot", "slot", "item111"]);
   assert.equal(definition.resources.smallIcon(111)?.width, 30);
+});
+
+test("更新包中的炫金导弹和驯鹿加速器图标能从道具槽读取", async t => {
+  const merged = await loadMirrorLibrary(["item.rho", "stage_common.rho", "stage_speedIndiGame.rho", UPDATE_TABLES]);
+  const { resources } = await loadItemSlotDefinition(merged, "normal", deps);
+  resources.animalIcon(266);
+  await resources.prepare([139]);
+  assert.equal(resources.icon(139)?.width, 84);
+  assert.equal(resources.smallIcon(139)?.width, 30);
+  await t.waitFor(() => assert.equal(resources.animalIcon(266)?.width, 84));
 });
 
 test("特殊加速器：持有 31 的槽改用 animalBooster 的 animal<iconId>.png", async () => {

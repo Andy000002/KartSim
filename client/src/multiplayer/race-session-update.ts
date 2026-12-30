@@ -4,6 +4,7 @@ import {
   itemReverseDrivingEffect, type ItemCommand, type ItemDirectionKey, type ItemInputRouter,
 } from "../input/item-input";
 import { pressTrapEscape } from "../item/hazard-traps";
+import type { GameplayInputQueue } from "../input/gameplay-input-queue";
 
 export interface RaceSessionCommand { kind: string; [key: string]: unknown }
 export interface RaceSessionAction { kind: string; [key: string]: unknown }
@@ -25,6 +26,22 @@ interface ItemRacePhysics {
   };
 }
 
+/** What the vehicle marks for a single update only (frame-update.ts clears it in the next). */
+export interface RaceSessionImpact {
+  hit: boolean;
+  strength: number;
+  landing: boolean;
+  landingShock: number;
+}
+
+interface ImpactRuntime {
+  physicsState: number;
+  collisionMotionHit?: boolean;
+  collisionMotionStrength?: number;
+  landingMotionTrigger?: boolean;
+  landingShockAudioStrength?: number;
+}
+
 export interface RaceSessionUpdateHost {
   active: boolean;
   disposed: boolean;
@@ -39,7 +56,7 @@ export interface RaceSessionUpdateHost {
         startRaceBooster(): void;
         startPlayBooster(applied: unknown): void;
         consumeSpeedSlotReordered(): boolean;
-        runtime?: { physicsState: number };
+        runtime?: ImpactRuntime;
       };
       lifecycle: { state: number; countdownStep: number };
       /** The local racer crossed the line itself and may drive on. */
@@ -59,9 +76,10 @@ export interface RaceSessionUpdateHost {
       noteStartBooster?(): void;
     };
     update(nowMs: number, applied: unknown, suspended: boolean): RaceSessionAction[];
+    localPresentation?: { motion?: unknown };
   };
   host: {
-    input: {
+    input: Partial<Pick<GameplayInputQueue, "hasTimedInput" | "replayBefore">> & {
       drain(keyMap?: unknown): InputBatch;
       cancelAll(): void;
     };
@@ -79,6 +97,12 @@ export interface RaceSessionUpdateHost {
     renderer: unknown;
     status(message: string): void;
   };
+  /** A simulated tick the scene has not shown yet (presentRaceSession). */
+  presentationPending?: boolean;
+  /** Session time of the last tick the scene showed. */
+  presentedAt?: number;
+  /** One-tick collision and landing marks of the ticks since the last shown one. */
+  pendingImpact?: RaceSessionImpact;
   controls: {
     cancel(): void;
     dispatch(transitions: unknown[], handle: (code: unknown,
@@ -210,10 +234,81 @@ function applyDrivingCommand(host: RaceSessionUpdateHost,
   }
 }
 
+/** Keep this tick's collision and landing marks until the scene shows them. */
+function noteImpact(host: RaceSessionUpdateHost): void {
+  const runtime = host.runtime.local.physics.runtime;
+  if (!runtime || (!runtime.collisionMotionHit && !runtime.landingMotionTrigger &&
+    !(runtime.landingShockAudioStrength! > 0))) return;
+  const impact = host.pendingImpact ??= { hit: false, strength: 0, landing: false, landingShock: 0 };
+  impact.hit ||= runtime.collisionMotionHit === true;
+  impact.strength = Math.max(impact.strength, runtime.collisionMotionStrength ?? 0);
+  impact.landing ||= runtime.landingMotionTrigger === true;
+  impact.landingShock = Math.max(impact.landingShock, runtime.landingShockAudioStrength ?? 0);
+}
+
+/** Show the marks of the ticks in between as one update over all of them would have. */
+function applyImpact(host: RaceSessionUpdateHost): void {
+  const impact = host.pendingImpact;
+  if (!impact) return;
+  host.pendingImpact = undefined;
+  const runtime = host.runtime.local.physics.runtime;
+  if (runtime) {
+    runtime.collisionMotionHit ||= impact.hit;
+    runtime.collisionMotionStrength = Math.max(runtime.collisionMotionStrength ?? 0, impact.strength);
+    runtime.landingMotionTrigger ||= impact.landing;
+    runtime.landingShockAudioStrength = Math.max(runtime.landingShockAudioStrength ?? 0, impact.landingShock);
+  }
+  const motion = host.runtime.localPresentation?.motion as
+    { collisionHit?: boolean; collisionStrength?: number; landingTrigger?: boolean } | undefined;
+  if (motion) {
+    motion.collisionHit ||= impact.hit;
+    motion.collisionStrength = Math.max(motion.collisionStrength ?? 0, impact.strength);
+    motion.landingTrigger ||= impact.landing;
+  }
+}
+
+/** The scene follows at least this often (ms) while the browser draws nothing (a covered window). */
+const UNDRAWN_PRESENTATION_MS = 100;
+
+function presentScene(host: RaceSessionUpdateHost, actions: RaceSessionAction[]): void {
+  host.presentationPending = false;
+  host.presentedAt = host.now;
+  applyImpact(host);
+  host.scene.update(host.host.renderer, host.now, actions);
+}
+
+/**
+ * Not in the release: the race is simulated about every millisecond between
+ * two display refreshes (presentation-scheduler.ts), and each of those ticks
+ * also placed and animated every kart, rider, outline and effect that nothing
+ * drew. With eight racers that filled the main thread and took the time of
+ * the frames that are drawn. The scene now follows once per drawn frame, just
+ * before drawing, as it always did with 垂直同步 on.
+ */
+export function presentRaceSession(host: RaceSessionUpdateHost): void {
+  if (host.presentationPending) presentScene(host, []);
+}
+
 export function updateRaceSession(host: RaceSessionUpdateHost,
   dependencies: RaceSessionUpdateDependencies): void {
   if (!host.active || host.disposed) return;
-  host.now = dependencies.nowMs();
+  const nowMs = dependencies.nowMs();
+  const input = host.host.input;
+  if (!host.resultVisible && !host.notice?.visible && input.hasTimedInput &&
+      host.runtime.local.lifecycle.state === dependencies.states.Racing) {
+    input.replayBefore?.(host.now, nowMs, tick => {
+      advanceRaceSession(host, dependencies, tick, true);
+      return host.active && !host.disposed && !host.resultVisible && !host.notice?.visible &&
+        host.runtime.local.lifecycle.state === dependencies.states.Racing;
+    });
+    if (!host.active || host.disposed) return;
+  }
+  advanceRaceSession(host, dependencies, nowMs, false);
+}
+
+function advanceRaceSession(host: RaceSessionUpdateHost,
+  dependencies: RaceSessionUpdateDependencies, nowMs: number, replaying: boolean): void {
+  host.now = nowMs;
   try {
     const local = host.runtime.local;
     const physics = local.physics;
@@ -253,7 +348,7 @@ export function updateRaceSession(host: RaceSessionUpdateHost,
       lifecycle.state !== dependencies.states.Result;
     const actions = host.runtime.update(host.now,
       host.host.autoForward.apply(snapshot), false);
-    if (sampleFramerate) host.host.clientFramerate.sample(host.now);
+    if (sampleFramerate && !replaying) host.host.clientFramerate.sample(host.now);
     host.host.touchControls.setAutoForwardActive(
       host.host.autoForward.isActive(snapshot));
     if (host.disposed) return;
@@ -267,7 +362,11 @@ export function updateRaceSession(host: RaceSessionUpdateHost,
         lifecycle.countdownStep < 4) ||
       lifecycle.state >= dependencies.states.PostFinish);
     if (local.boostGaugeFull) host.scene.startBoostGaugeFull();
-    host.scene.update(host.host.renderer, host.now, actions);
+    noteImpact(host);
+    // Race events and the result pages are shown at once: what follows here reads them.
+    if (actions.length > 0 || host.resultVisible ||
+      !(host.now - host.presentedAt! < UNDRAWN_PRESENTATION_MS)) presentScene(host, actions);
+    else host.presentationPending = true;
     if (host.resultVisible && host.scene.resultComplete) host.requestLeave();
     if (!host.resultVisible && actions.some(action =>
       action.kind === "publish-result")) {

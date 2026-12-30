@@ -87,7 +87,7 @@ function forEachVisible(node: BinaryXmlNode, visit: (node: BinaryXmlNode) => voi
 }
 
 /**
- * 跑跑通行证 has no system here: mainSlot leaves out its goKartPass button
+ * The pass opens from the lobby and Start menu. Leave goKartPass out of mainSlot
  * and narrows by its width, so the six others stay centred (align hcenter).
  */
 export function withoutKartPass(node: BinaryXmlNode): BinaryXmlNode {

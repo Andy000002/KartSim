@@ -40,6 +40,9 @@ test("the real itemTable: base kml overlaid by @cn per (tag, id), first numbers 
   // CN re-assigns 572 (base tank1) to pumpkin2 with onlyWaterBomb; 571 is the CN tank1.
   assert.deepEqual(table.attributes("kart", 572), { onlyWaterBomb: "40" });
   assert.deepEqual(table.attributes("kart", 571), { mine: "100", banana: "100" });
+  assert.equal(racerPassives(table, ids({ kart: 1639 })).kart.waterfly, 80);
+  assert.equal(racerPassives(table, ids({ kart: 1642 })).kart.waterAngel, 100);
+  assert.equal(racerPassives(table, ids({ kart: 1645 })).kart.siren, 100);
 
   const kart826 = racerPassives(table, ids({ kart: 826 }));
   assert.equal(kart826.kart.eatMine, true);
@@ -61,6 +64,7 @@ test("the real special booster table: base rows overlaid by @cn, -1 disables", a
   assert.deepEqual(rows.get(112), { kartId: 112, iconId: 266, prob: -1 }); // @cn :3 cancels base :8
   assert.equal(animalBoosterIcon(rows, 112), undefined);
   assert.equal(animalBoosterIcon(rows, 250), 241);                          // 黄金龙车SR
+  assert.equal(animalBoosterIcon(rows, 1646), 266);                         // 黄金驯鹿 迅
   assert.equal(animalBoosterIcon(rows, 97), 97);                            // base, no prob = 100
   assert.equal(animalBoosterIcon(rows, 1), undefined);
 });
@@ -111,10 +115,10 @@ test("equipment defences cover exactly the C.2 item groups", () => {
   const full = with_({ kart: { rocket: 100, waterfly: 100, devil: 100, banana: 100, mine: 100,
     waterMine: 100, siren: 100 }, pet: { waterBomb: 100, snowBomb: 100 } });
   // Rockets: rocket, cokeRocket and the gold family — not guide or random rockets.
-  for (const idx of [7, 30, 32, 102, 107, 126]) assert.deepEqual(equipmentBlock(full, context(idx)), { by: "kart", kind: "rocket" });
+  for (const idx of [7, 15, 30, 32, 102, 107, 126]) assert.deepEqual(equipmentBlock(full, context(idx)), { by: "kart", kind: "rocket" });
   for (const idx of [33, 127, 99, 104, 112]) assert.equal(equipmentBlock(full, context(idx)), undefined, String(idx));
   for (const idx of [4, 118, 119, 120]) assert.equal(equipmentBlock(full, context(idx))?.kind, "waterfly");
-  for (const idx of [9, 13, 20, 21, 27, 28, 44, 47]) assert.deepEqual(equipmentBlock(full, context(idx)), { by: "pet", kind: "waterBomb" });
+  for (const idx of [9, 13, 19, 20, 21, 22, 27, 28, 29, 44, 47]) assert.deepEqual(equipmentBlock(full, context(idx)), { by: "pet", kind: "waterBomb" });
   for (const idx of [34, 35]) assert.deepEqual(equipmentBlock(full, context(idx)), { by: "pet", kind: "snowBomb" });
   for (const idx of [2, 23, 38]) assert.deepEqual(equipmentBlock(full, context(idx)), { by: "kart", kind: "devil" });
   for (const idx of [8, 85]) assert.deepEqual(equipmentBlock(full, context(idx)),
@@ -128,6 +132,9 @@ test("equipment defences cover exactly the C.2 item groups", () => {
   assert.deepEqual(equipmentBlock(full, context(37)), { by: "kart", kind: "waterMine" });
   assert.deepEqual(equipmentBlock(full, context(24)), { by: "kart", kind: "siren" });
   for (const idx of [3, 114, 110, 111, 113, 135, 137, 25, 46]) assert.equal(equipmentBlock(full, context(idx)), undefined);
+  const pet = with_({ pet: { rocket: 100 } });
+  assert.equal(equipmentBlock(pet, context(15))?.by, "pet");
+  for (const idx of [32, 102, 107, 126]) assert.equal(equipmentBlock(pet, context(idx)), undefined);
   // onlyWaterBomb: the water bomb alone, and flies only with a fly-to-bomb ability.
   const onlyBomb = with_({ kart: { onlyWaterBomb: 100 } });
   assert.deepEqual(equipmentBlock(onlyBomb, context(9)), { by: "kart", kind: "waterBomb" });
@@ -168,15 +175,16 @@ test("one shared roll per kind: the kart first, the better probability wins", ()
 
 test("partial outcomes: balloon (not gold rockets), headband before 奇奇, waterAngel quick escape", () => {
   const all = with_({ balloon: 100, headBand: 100, character: { lucciUfo: 100 }, kart: { waterAngel: 100 } });
-  for (const idx of [7, 33, 127, 30]) assert.equal(partialVariant(all, context(idx)), "balloon", String(idx));
+  for (const idx of [7, 15, 33, 127, 30]) assert.equal(partialVariant(all, context(idx)), "balloon", String(idx));
   for (const idx of [32, 102, 107, 126, 104]) assert.equal(partialVariant(all, context(idx)), undefined, String(idx));
   assert.equal(partialVariant(all, context(7), { balloonSpent: true }), undefined);
   assert.equal(partialVariant(all, context(3)), "headband");
   assert.equal(partialVariant(with_({ character: { lucciUfo: 100 } }), context(3)), "bonus");
   assert.equal(partialVariant(all, context(2)), undefined);
-  for (const idx of [9, 13, 20, 21, 27, 28, 34, 35, 44, 47, 4, 118, 119, 120, 37])
+  for (const idx of [4, 9, 19, 20, 22, 37])
     assert.equal(quickEscape(all, context(idx)), true, String(idx));
-  for (const idx of [7, 3, 2]) assert.equal(quickEscape(all, context(idx)), false);
+  for (const idx of [7, 3, 2, 13, 21, 27, 28, 29, 34, 35, 44, 47, 118, 119, 120])
+    assert.equal(quickEscape(all, context(idx)), false, String(idx));
   assert.equal(quickEscape(NO_PASSIVES, context(9)), false);
   assert.deepEqual(cloudFactors(NO_PASSIVES), { opacity: 1, duration: 1 });
   assert.deepEqual(cloudFactors({ ...NO_PASSIVES, kart: { ...NO_PASSIVES.kart, trans: 0.7 },

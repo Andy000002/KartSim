@@ -1,3 +1,6 @@
+import { specialMode, specialModes } from "../multiplayer/rotation-rules.ts";
+import { rpModeForChannel, rpModeLabel, seasonRP } from "../multiplayer/season-rp.ts";
+import { isTier, tierFromChannel, tierName } from "../multiplayer/tier-rules.ts";
 import { tr } from "../i18n/locale.ts";
 import { rhoAdler32 } from "../codecs/common.ts";
 // Generated from the verified KartSim v39.11 release bundle.
@@ -6,6 +9,7 @@ import { rhoAdler32 } from "../codecs/common.ts";
 import { BRAWL_GAME_TYPE, BRAWL_LABEL } from "../multiplayer/lobby-brawl-mode.ts"; // brawl(lobby)
 import { itemChannelMismatch, itemRoomLabel } from "../multiplayer/lobby-item-mode.ts"; // item-mode(lobby)
 
+import { drawWindowFrame } from "../ui/window-frame.ts";
 import { isTrackPrs, createPrsRuntime, playPrs, setPrsCycleMode, stopPrs, validatePrs, defaultTrackTransform, applyTrackPrs, sampleTrackPrs } from "../resources/track-prs-animation.ts";
 import { admitMovingObstacle, transformObstaclePoint } from "../resources/moving-obstacle.ts";
 import { extractTrackRoute, itemGameOnly, readTrackSettings, soloTrackMode, trackRuntimeIssues } from "../resources/track-model-admission.ts";
@@ -1575,31 +1579,11 @@ const cB = Array.from({ length: 6 }, () => ({
   constant: 0,
 }));
 
-function lB(n) {
-  return cameraCullingPlanes(n);
-}
+function lB(camera) { return cameraCullingPlanes(camera); }
 
-function si(n, e, t, i, r, s, o, a) {
-  const c = x2(Math.sqrt(lb(e, t, i, e, t, i))),
-    l = c === 0 ? 1 : x2(e / c),
-    u = c === 0 ? 1 : x2(t / c),
-    h = c === 0 ? 1 : x2(i / c),
-    d = cB[n],
-    f = P5(l, u, h, a[0], a[4], a[8], 0),
-    p = P5(l, u, h, a[1], a[5], a[9], 0),
-    v = P5(l, u, h, a[2], a[6], a[10], 0),
-    w = P5(r, s, o, a[0], a[4], a[8], a[12]),
-    g = P5(r, s, o, a[1], a[5], a[9], a[13]),
-    y = P5(r, s, o, a[2], a[6], a[10], a[14]);
-  ((d.normal[0] = f),
-    (d.normal[1] = p),
-    (d.normal[2] = v),
-    (d.constant = x2(-lb(f, p, v, w, g, y))));
-}
 
-function lb(n, e, t, i, r, s) {
-  return x2(x2(x2(n * i) + x2(e * r)) + x2(t * s));
-}
+
+
 
 function bq(n) {
   return (Dl.setFloat32(0, n, !0), Dl.getInt32(0, !0));
@@ -2078,6 +2062,7 @@ const vb = [
     "mabi",
     "maple",
     "fengshen",
+    "panda",
   ];
 
 function sn(n, e, t, i, r = []) {
@@ -4373,89 +4358,7 @@ function E9(n, e) {
   };
 }
 
-function C9(n, e, t, i) {
-  const r = E9(e, i);
-  (dM(
-    n,
-    t,
-    e.caption,
-    { ...i, height: e.caption.height },
-    e.captionLeftMargin,
-    e.captionRightMargin,
-  ),
-    ji(n, t, e.left, { x: i.x, y: r.y, width: e.left.width, height: r.height }),
-    ji(n, t, e.right, {
-      x: r.x + r.width,
-      y: r.y,
-      width: e.right.width,
-      height: r.height,
-    }),
-    dM(
-      n,
-      t,
-      e.bottom,
-      { x: i.x, y: r.y + r.height, width: i.width, height: e.bottom.height },
-      e.bottomLeftMargin,
-      e.bottomRightMargin,
-    ),
-    e.clientType !== "none" && ji(n, t, e.client, r, !0));
-}
-
-function dM(n, e, t, i, r, s) {
-  (ji(
-    n,
-    e,
-    { ...t, x: t.x + r, width: t.width - r - s },
-    { ...i, x: i.x + r, width: i.width - r - s },
-  ),
-    ji(n, e, { ...t, width: r }, { ...i, width: r }),
-    ji(
-      n,
-      e,
-      { ...t, x: t.x + t.width - s, width: s },
-      { ...i, x: i.x + i.width - s, width: s },
-    ));
-}
-
-function ji(n, e, t, i, r = !1) {
-  if (t.width === 0 || t.height === 0) return;
-  const s = AX(n, i),
-    o = () =>
-      n.drawImage(e, t.x, t.y, t.width, t.height, s.x, s.y, s.width, s.height);
-  if ((!r && (t.width !== 1 || t.height !== 1)) || !n.imageSmoothingEnabled) {
-    o();
-    return;
-  }
-  n.imageSmoothingEnabled = !1;
-  try {
-    o();
-  } finally {
-    n.imageSmoothingEnabled = !0;
-  }
-}
-
-function AX(n, e) {
-  if (typeof n.getTransform != "function") return e;
-  const t = n.getTransform();
-  if (
-    t.b !== 0 ||
-    t.c !== 0 ||
-    !Number.isFinite(t.a) ||
-    !Number.isFinite(t.d) ||
-    !Number.isFinite(t.e) ||
-    !Number.isFinite(t.f) ||
-    t.a <= 0 ||
-    t.d <= 0
-  )
-    return e;
-  const i = (l) => (Math.round(l * t.a + t.e) - t.e) / t.a,
-    r = (l) => (Math.round(l * t.d + t.f) - t.f) / t.d,
-    s = i(e.x),
-    o = i(e.x + e.width),
-    a = r(e.y),
-    c = r(e.y + e.height);
-  return { x: s, y: a, width: o - s, height: c - a };
-}
+function C9(context, frame, image, rect) { drawWindowFrame(context, frame, image, rect); }
 
 function Kr(n, e) {
   const [t, i, r, s] = (T(n, e) ?? "0 0 0 0").trim().split(/\s+/).map(Number);
@@ -4680,6 +4583,12 @@ function gM(n, e, t) {
 }
 
 const He = {
+  flagTeam: { mode:"team", speed:7, gameType:7 },
+  RotationMode: { mode:"individual", speed:7, gameType:71 },
+  tierMatching_speedIndi:{ mode:"individual", speed:7, gameType:1 },
+  tierMatching_itemNewItemIndi:{ mode:"individual", speed:7, gameType:2 },
+  bokbulbokSpeedIndi: { mode:"individual", speed:7, gameType:29 },
+  bokbulbokItemNewItemIndi: { mode:"individual", speed:7, gameType:27 },
   speedIndiCombine: { mode: "individual", speed: 7, gameType: 1 },
   speedTeamCombine: { mode: "team", speed: 7, gameType: 3 },
   speedIndiInfinit: { mode: "individual", speed: 4, gameType: 1 },
@@ -4694,10 +4603,11 @@ function $6(n) {
 }
 
 function W6(n, e, t) {
-  return $6(n) && He[n].mode === e && He[n].speed === t;
+  return $6(n) && (He[n].mode === e || n === "RotationMode" && e === "team") && He[n].speed === t;
 }
 
 const xX = {
+  ...Object.fromEntries(specialModes.map(m=>[m.gameplay,m.name])),
   ordinary: "普通竞速",
   grip: "抓地模式",
   shadow: "幽灵模式",
@@ -4705,6 +4615,8 @@ const xX = {
   lte: "LTE Web试玩",
   giant: "巨人模式",
   rp: "RP竞速",
+  tierSpeed:"个人竞速等级赛", tierItem:"个人道具等级赛",
+  rpSpeed:"个人 RP 竞速", rpItem:"个人 RP 道具",
   item: "道具赛", // item-mode(lobby)
   deathmatch: "死斗模式", // deathmatch(lobby)
   brave: "勇者组队竞速赛", // brave(lobby)
@@ -4712,6 +4624,8 @@ const xX = {
 };
 
 function cw(n) {
+  if(specialMode(n))return true;
+  if(isTier(n)||seasonRP(n))return true;
   return (
     n === "ordinary" ||
     n === "grip" ||
@@ -4736,6 +4650,9 @@ function G2(n) {
 function To(n, e, t) {
   if (n === "brave") return e === "speedTeamCombine" && (t === void 0 || t === "p3553"); // brave(lobby)
   if (n === "deathmatch") return e === "speedTeamCombine" && (t === void 0 || t === "p3553"); // deathmatch(lobby)
+  if(specialMode(n))return specialMode(n).channel===e && (t===undefined||t==='p3553');
+  if(isTier(n)||tierFromChannel(e))return isTier(n)&&tierFromChannel(e)===n&&(t===undefined||t==='p3553');
+  if(seasonRP(n)||rpModeForChannel(e))return seasonRP(n)&&rpModeForChannel(e)===n&&(t===undefined||t==='p3553');
   if (itemChannelMismatch(n, e)) return !1; // item-mode(lobby)
   return (n !== void 0 && !cw(n)) || !$6(e)
     ? !1
@@ -4753,8 +4670,13 @@ function To(n, e, t) {
 
 function SX(n) {
   if (!To(n.gameplay, n.channelName)) throw new Error("房间玩法与类别不匹配");
+  if(specialMode(n.gameplay))return specialMode(n.gameplay).gameType;
   const e = He[n.channelName].mode === "team";
   switch (G2(n)) {
+    case "tierItem": return 2;
+    case "tierSpeed": return 1;
+    case "rpItem": return 27;
+    case "rpSpeed": return 29;
     case "rp":
       return e ? 30 : 29;
     case "ordinary":
@@ -4796,6 +4718,9 @@ function iR(n) {
 }
 
 function roomModeLabelSource(n) {
+  if(specialMode(n.gameplay))return specialMode(n.gameplay).name;
+  if(isTier(n.gameplay))return tierName(n.gameplay);
+  if(seasonRP(n.gameplay))return rpModeLabel(n.gameplay);
   const e = G2(n);
   if (e === "item") return itemRoomLabel(n.channelName); // item-mode(lobby)
   if (e === "deathmatch") return "死斗模式"; // deathmatch(lobby)

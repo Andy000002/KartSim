@@ -1,4 +1,9 @@
+import { isDuo, specialMode } from "./rotation-rules";
 import { tr } from "../i18n/locale";
+import { activeBrowserSession } from "../account/account-runtime";
+import { MenusApi } from "../menus/menus-api";
+import { ImageCache, type BmlLibrary } from "../ui/bml-kit";
+import { LobbyRoomEmblems } from "./lobby-room-emblems";
 /** Creates the room view and binds its keyboard shortcuts and live resources. */
 
 interface RoomChat { sequence: number }
@@ -27,6 +32,9 @@ export interface ConstructedLobbyRoom {
   /** The lobby status bar over the room, when the lobby offers one. */
   topBar?: { dispose(): void };
   previews: unknown;
+  emblems?: LobbyRoomEmblems;
+  visible: boolean;
+  animation?: number;
   busy: boolean;
   connected: boolean;
   disposed: boolean;
@@ -60,7 +68,7 @@ export interface LobbyRoomConstructionDependencies {
   loadRoleTeams(library: unknown): Promise<unknown[]>;
   loadEmotions(library: unknown): Promise<RoomEmotion[]>;
   loadCountdown(library: unknown): Promise<ConstructedLobbyRoom["countdown"]>;
-  loadDefinition(library: unknown, roadblock: boolean, brawl?: boolean): Promise<unknown>;
+  loadDefinition(library: unknown, roadblock: boolean, brawl?: boolean, duo?: boolean, rotation?: boolean): Promise<unknown>;
   withEmotions(definition: unknown, emotions: RoomEmotion[]): unknown;
   loadView(options: Record<string, unknown>): Promise<ConstructedLobbyRoom["view"]>;
   /** Paints the lobby scene under the room window, as the original stage does. */
@@ -87,9 +95,10 @@ export function initializeLobbyRoom(host: ConstructedLobbyRoom,
 }
 
 /** The room template: the roadblock or 50人乱斗 variant by the room's mode (asked once). */
-function loadRoomDefinition(library: unknown, room: RoomSnapshot,
+function loadRoomDefinition(library: unknown, mode: string,
   dependencies: LobbyRoomConstructionDependencies): Promise<unknown> {
-  const mode = dependencies.mode(room);
+  if (specialMode(mode)?.channel === "RotationMode")
+    return dependencies.loadDefinition(library, false, false, isDuo(mode), true);
   return mode === "brawl" ? dependencies.loadDefinition(library, false, true)
     : dependencies.loadDefinition(library, mode === "roadblock");
 }
@@ -110,17 +119,29 @@ export async function loadLobbyRoom<T extends ConstructedLobbyRoom>(
   host.countdown = await dependencies.loadCountdown(library);
 
   try {
+    const mode = dependencies.mode(room);
     host.view = await dependencies.loadView({
       library, root, preserveDisplayPixels: true, smoothImages: true,
-      definition: dependencies.withEmotions(await loadRoomDefinition(library, room, dependencies),
+      definition: dependencies.withEmotions(await loadRoomDefinition(library, mode, dependencies),
         host.emotions),
       roots: ["stage_/mqReady", "stage_/common", "stage_/gameReady",
-        "gui_/windowTemplate"],
+        "gui_/windowTemplate", ...(specialMode(mode)?.channel === "RotationMode" ? ["stage_/mqReady/rotationMode"] : [])],
       label: tr("多人游戏房间"),
       backdrop: dependencies.drawBackdrop,
       state: (node: unknown) => (host as T & { state(node: unknown): unknown }).state(node),
       onActivate: actions.onActivate, onHover: actions.onHover,
     });
+    // The compact 50-seat grid has no emblem panels.
+    const session = activeBrowserSession();
+    if (session && mode !== "brawl") {
+      const api = new MenusApi(session);
+      const changed = () => {
+        if (host.visible && host.connected && !host.disposed && host.animation === undefined)
+          host.view.render();
+      };
+      host.emblems = new LobbyRoomEmblems((name, signal) => api.rider(name, signal),
+        new ImageCache(library as BmlLibrary, changed), changed);
+    }
   } catch (error) {
     host.countdown.dispose();
     throw error;

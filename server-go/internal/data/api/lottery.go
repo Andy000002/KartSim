@@ -94,7 +94,15 @@ func (a *API) setting(stored lotterySettings, activity string) lottery.Setting {
 // lotteryOpen reports whether a lottery item may be used: the 精品道具场 and
 // the lottery's own activity are both open.
 func (a *API) lotteryOpen(stored lotterySettings, itemID int, now int64) bool {
-	return a.setting(stored, lottery.ActivityGacha).Open(now) &&
+	row, ok := a.lottery.Lottery(itemID)
+	if !ok || len(row.SetsAt(now)) == 0 {
+		return false
+	}
+	activity := lottery.ActivityGacha
+	if a.lottery.IsBingoItem(itemID) {
+		activity = lottery.ActivityBingo
+	}
+	return a.setting(stored, activity).Open(now) &&
 		a.setting(stored, lottery.LotteryActivity(itemID)).Open(now)
 }
 
@@ -159,7 +167,7 @@ type dailyJSON struct {
 
 func (a *API) dailyView(ctx context.Context, accountID, activity string, setting lottery.Setting,
 	now int64) (dailyJSON, error) {
-	claimed, err := a.store.LotteryDailyClaimed(ctx, accountID, activity, rewards.BeijingDay(a.now()))
+	claimed, err := a.store.LotteryDailyClaimed(ctx, accountID, lottery.DailyActivity(activity), rewards.BeijingDay(a.now()))
 	if err != nil {
 		return dailyJSON{}, err
 	}
@@ -386,10 +394,10 @@ func (a *API) gachaList(w http.ResponseWriter, r *http.Request) error {
 
 // summaryRewards is a lottery's 可获得道具 list: the rewards it marks with a
 // summary position, else its announced (needToNotice) and rarest rewards.
-func summaryRewards(data *lottery.Data, row *lottery.Lottery) []lottery.Reward {
+func summaryRewards(data *lottery.Data, row *lottery.Lottery, now int64) []lottery.Reward {
 	var marked, all []lottery.Reward
 	seen := map[int]bool{}
-	for _, id := range row.Sets {
+	for _, id := range row.SetsAt(now) {
 		set, _ := data.Set(id)
 		for _, reward := range set.Rewards {
 			if reward.Weight <= 0 || seen[reward.StockID] {
@@ -443,7 +451,7 @@ func (a *API) gachaDetail(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	rewardCount := 0
-	for _, id := range row.Sets {
+	for _, id := range row.SetsAt(now) {
 		set, _ := a.lottery.Set(id)
 		for _, reward := range set.Rewards {
 			if reward.Weight > 0 {
@@ -452,7 +460,7 @@ func (a *API) gachaDetail(w http.ResponseWriter, r *http.Request) error {
 		}
 	}
 	summary := []map[string]any{}
-	for _, reward := range summaryRewards(a.lottery, row) {
+	for _, reward := range summaryRewards(a.lottery, row, now) {
 		summary = append(summary, map[string]any{"stockId": reward.StockID, "notice": reward.Notice,
 			"items": a.stockView(reward.StockID)})
 	}
@@ -461,11 +469,31 @@ func (a *API) gachaDetail(w http.ResponseWriter, r *http.Request) error {
 	activity.Open = a.lotteryOpen(stored, row.ItemID, now)
 	body := map[string]any{
 		"lottery": map[string]any{"itemId": row.ItemID, "name": row.Name, "caption": row.Caption, "desc": row.Desc,
-			"effect": row.Effect, "dialog": row.Dialog, "sets": len(row.Sets), "rewards": rewardCount},
+			"effect": row.Effect, "dialog": row.Dialog, "sets": len(row.SetsAt(now)), "rewards": rewardCount},
 		"activity": activity,
 		"owned":    holdings[item.String()],
 		"summary":  summary,
 		"packs":    a.packViews(a.lottery.LotteryPacks(row)),
+	}
+	if len(row.Windows) > 0 {
+		windows := []map[string]any{}
+		for i := range row.Windows {
+			window := &row.Windows[i]
+			windows = append(windows, map[string]any{"from": window.From(), "until": window.Until(), "limited": len(window.Limited) > 0})
+		}
+		body["windows"] = windows
+		body["serverTime"] = now
+		if current := row.WindowAt(now); current != nil && len(current.Limited) > 0 {
+			usage, err := a.store.LotteryUsage(ctx, row.ItemID, current.From())
+			if err != nil {
+				return err
+			}
+			prizes := []map[string]any{}
+			for _, r := range current.Limited {
+				prizes = append(prizes, map[string]any{"stockId": r.StockID, "count": r.Count, "left": max(0, r.Count-usage[r.StockID]), "weight": r.Weight, "items": a.stockView(r.StockID)})
+			}
+			body["limited"] = prizes
+		}
 	}
 	if row.Key != 0 {
 		key := lottery.ItemKey{Category: lottery.Category, ItemID: row.Key}
@@ -619,7 +647,10 @@ func (a *API) claimLotteryDaily(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	if request.Activity != lottery.ActivityTreasureHunt && request.Activity != lottery.ActivityGacha {
+	if request.Activity != lottery.ActivityTreasureHunt && request.Activity != lottery.ActivityGacha && request.Activity != lottery.ActivityBingo {
+		return errInvalidActivity
+	}
+	if request.Activity == lottery.ActivityBingo && a.lottery.Bingo == nil {
 		return errInvalidActivity
 	}
 	ctx, now := r.Context(), a.nowMillis()
@@ -681,6 +712,12 @@ func (a *API) adminActivity(stored lotterySettings, activity string, now int64) 
 		view.OriginalStart, view.OriginalEnd = hunt.Start, hunt.End
 	case lottery.ActivityGacha:
 		view.Name, view.HasDaily = "精品道具场（全部扭蛋）", true
+	case lottery.ActivityBingo:
+		view.Name, view.HasDaily = "BINGO2", true
+		if a.lottery.Bingo != nil {
+			row, _ := a.lottery.Lottery(a.lottery.Bingo.LotteryItemID)
+			view.OriginalStart, view.OriginalEnd = row.Start, row.End
+		}
 	default:
 		if itemID, err := a.lottery.ParseActivity(activity); err == nil {
 			row, _ := a.lottery.Lottery(itemID)
@@ -704,13 +741,16 @@ func (a *API) adminLottery(w http.ResponseWriter, r *http.Request) error {
 	}
 	activities := []adminActivityJSON{a.adminActivity(stored, lottery.ActivityTreasureHunt, now),
 		a.adminActivity(stored, lottery.ActivityGacha, now)}
+	if a.lottery.Bingo != nil {
+		activities = append(activities, a.adminActivity(stored, lottery.ActivityBingo, now))
+	}
 	listed := map[string]bool{}
 	for _, row := range a.lottery.FeaturedLotteries() {
 		listed[lottery.LotteryActivity(row.ItemID)] = true
 	}
 	for activity := range stored {
 		if _, err := a.lottery.ParseActivity(activity); err == nil && activity != lottery.ActivityTreasureHunt &&
-			activity != lottery.ActivityGacha {
+			activity != lottery.ActivityGacha && activity != lottery.ActivityBingo {
 			listed[activity] = true
 		}
 	}
@@ -759,7 +799,7 @@ func (a *API) adminSaveLottery(w http.ResponseWriter, r *http.Request) error {
 		}
 		var daily *string
 		if request.Daily != nil {
-			if request.Activity != lottery.ActivityTreasureHunt && request.Activity != lottery.ActivityGacha {
+			if request.Activity != lottery.ActivityTreasureHunt && request.Activity != lottery.ActivityGacha && request.Activity != lottery.ActivityBingo {
 				return errInvalidRequest
 			}
 			encoded, err := json.Marshal(*request.Daily)

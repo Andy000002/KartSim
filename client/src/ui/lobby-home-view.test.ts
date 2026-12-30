@@ -15,13 +15,13 @@ function memoryStorage(initial?: string) {
   };
 }
 
-test("大厅快速进入默认六项（AI 大赛在卡丁城上面，地图工坊替换暂未开放的赛道对决），且每项都有去处", () => {
+test("大厅快速进入默认六项（AI 大赛在卡丁城上面，地图工坊保留默认位置），且每项都有去处", () => {
   assert.deepEqual(DEFAULT_QUICK_ENTRIES.map(id => quickEntry(id)?.title),
     ["AI 大赛", "卡丁城", "竞速个人赛", "无限加速个人赛", "计时挑战赛", "地图工坊"]);
   assert.equal(DEFAULT_QUICK_ENTRIES.length + 1, MAX_QUICK_ENTRIES, "room for the entry a local deployment adds");
   assert.equal(quickEntry("aiRanking")?.kind, "aiRanking");
   assert.deepEqual(offeredQuickEntries(false).slice(0, 2).map(entry => entry.id), ["aiRanking", "city"]);
-  assert.equal(quickEntry("trackDuel")?.kind, "unavailable");
+  assert.equal(quickEntry("trackDuel")?.kind, "duel");
   for (const entry of QUICK_ENTRIES) {
     if (entry.kind === "multiplayer") assert.ok(entry.channel, entry.id);
   }
@@ -203,4 +203,50 @@ test("快速进入可以选个人道具赛和组队道具赛", () => {
   const storage = memoryStorage();
   saveQuickEntries(["itemTeam", "speedIndi"], storage);
   assert.deepEqual(loadQuickEntries(storage), ["itemTeam", "speedIndi"]);
+});
+
+test("保存过快速进入时保持原顺序，否则带入上个菜单中的两个常用频道", () => {
+  const storage = memoryStorage();
+  storage.setItem("kartsim.favoriteChannel", JSON.stringify(["itemNewItemTeamNewbie", "speedTeamCombine"]));
+  const mapped = loadQuickEntries(storage, false);
+  assert.deepEqual(mapped.slice(0, 2), ["itemTeam", "speedTeam"]);
+  assert.equal(mapped.length, MAX_QUICK_ENTRIES);
+  storage.setItem("kartsim.favoriteChannel", JSON.stringify(["tierMatching_speedIndi", "bokbulbokItemNewItemIndi"]));
+  assert.deepEqual(loadQuickEntries(storage, false).slice(0, 2), ["tierSpeed", "rpItem"]);
+  storage.setItem("kartsim.favoriteChannel", JSON.stringify(["speedIndiNewbie", "itemNewItemIndiNewbie"]));
+  assert.deepEqual(loadQuickEntries(storage, false).slice(0, 2), ["speedIndi", "itemIndi"]);
+  saveQuickEntries(["rpSpeed", "tierItem", "competitive"], storage, false);
+  assert.deepEqual(loadQuickEntries(storage, false), ["rpSpeed", "tierItem", "competitive"]);
+});
+
+test("大厅活动按原来的三列翻页，按钮仍打开自己的活动", async () => {
+  const { installFakeDom } = await import("./fake-dom");
+  const dom = installFakeDom();
+  try {
+    const { LobbyHomeView } = await import("./lobby-home-view");
+    const selected: string[] = [];
+    const ids = ["treasureHunt", "gacha", "bingo", "attendance", "online", "duel", "exchange", "promise"];
+    const view = new LobbyHomeView(dom.document.body as unknown as HTMLElement, {
+      riderName: "车手", banners: [], onEntry() {}, onEvent: id => selected.push(id),
+      events: ids.map(id => ({ id, label: id, states: [] })),
+    });
+    const root = view.element as unknown as import("./fake-dom").FakeElement;
+    const panel = root.querySelector(".ks-lobby-events")!;
+    const active = () => panel.querySelectorAll(".ks-lobby-event").filter(node => !node.hidden);
+    const [prev, next] = panel.querySelector("h2")!.querySelectorAll("button");
+    assert.deepEqual(active().map(node => node.dataset.event), ids.slice(0, 3));
+    next!.click();
+    assert.deepEqual(active().map(node => node.dataset.event), ids.slice(3, 6));
+    active()[0]!.click();
+    next!.click();
+    assert.deepEqual(active().map(node => node.dataset.event), ["exchange"]);
+    next!.click();
+    active()[2]!.click();
+    prev!.click();
+    active()[0]!.click();
+    assert.deepEqual(selected, ["attendance", "bingo", "exchange"]);
+    view.dispose();
+  } finally {
+    dom.restore();
+  }
 });

@@ -1,3 +1,4 @@
+import { isFlag } from "./rotation-rules";
 import { brawlAiIds, isBrawl } from "./lobby-brawl-mode";
 import { raceMotionMembers, raceMotionSlot, type RaceMotionSlots } from "./race-motion-slots";
 import type { DecodedGameMotion } from "./payload";
@@ -57,6 +58,15 @@ export interface RaceSessionHost {
   sendMotion(payload: unknown, mask?: number): boolean;
 }
 
+/**
+ * Not in the release: when everyone is home the racers drive on (and bump into
+ * each other) until the results show, so motion keeps flowing until then.
+ */
+export function drivesAfterRace(room: Pick<SessionRoom, "phase" | "gameplay" | "race">, playerId: string): boolean {
+  return room.phase === "finished" && room.gameplay !== "deathmatch" &&
+    !!room.race?.loadedIds.includes(playerId) && !room.race.returnedIds?.includes(playerId);
+}
+
 /** Update race and podium permissions from a validated room snapshot. */
 export function bindRaceScope(host: RaceSessionHost, room?: SessionRoom): void {
   host.peerTransport?.bind(room);
@@ -101,7 +111,8 @@ export function bindRaceScope(host: RaceSessionHost, room?: SessionRoom): void {
     return;
   }
   const enabled = (room.phase === "loading" && race.loadedIds.includes(playerId)) ||
-    room.phase === "countdown" || room.phase === "racing";
+    room.phase === "countdown" || room.phase === "racing" ||
+    (room.phase === "finished" && drivesAfterRace(room, playerId));
   // 50人乱斗: the AI racers send frames under their seats, and the node
   // relays (and ranks) every frame whatever the mask, which cannot name
   // seats past 7: it says "everyone" while anybody else races.
@@ -114,6 +125,13 @@ export function bindRaceScope(host: RaceSessionHost, room?: SessionRoom): void {
     }
   }
   if (brawl && ai.size > 0) recipientMask = 0xff;
+  // A member who is not among the loaded racers of a running race drives it
+  // alone (server dropin.go). The mask cannot name it, and direct frames never
+  // reach the server, so keep sending there: otherwise the newcomer sees this
+  // racer as disconnected.
+  const observeOnServer = room.gameplay === "deathmatch" || isFlag(room.gameplay) ||
+    ((room.phase === "countdown" || room.phase === "racing") && room.members.some(member =>
+      member.playerId !== playerId && !race.loadedIds.includes(member.playerId)));
   const slot = raceMotionSlot(race, motionMembers.find(member => member.playerId === playerId)!);
   const players = new Map(motionMembers.map(member => [raceMotionSlot(race, member), member.playerId]));
   for (const entry of race.roster ?? []) {
@@ -128,7 +146,7 @@ export function bindRaceScope(host: RaceSessionHost, room?: SessionRoom): void {
     current.slot = slot;
     current.players = players;
     current.recipientMask = recipientMask;
-    current.observeOnServer = room.gameplay === "deathmatch";
+    current.observeOnServer = observeOnServer;
     return;
   }
 
@@ -137,7 +155,7 @@ export function bindRaceScope(host: RaceSessionHost, room?: SessionRoom): void {
     roomId: room.roomId, raceId: race.raceId,
     members: new Set(memberIds),
     slot, players, sequence: 0, received: new Map(), enabled, recipientMask,
-    observeOnServer: room.gameplay === "deathmatch",
+    observeOnServer,
   };
 }
 
@@ -330,8 +348,9 @@ export function createRaceConnection(host: RaceSessionHost, roomId: string,
      * The local finish. Item races may add `perfectStart` (the start boost
      * succeeded, for the 完美起步 title); other races never send it.
      */
-    reportFinish: (elapsedMs: number, extra?: { perfectStart?: boolean }) =>
+    reportFinish: (elapsedMs: number, extra?: { perfectStart?: boolean; boosterCount?: number }) =>
       requestWhenActive({ type: "finish", elapsedMs,
+        ...(extra?.boosterCount ? { boosterCount: extra.boosterCount } : {}),
         ...(typeof extra?.perfectStart === "boolean" ? { perfectStart: extra.perfectStart } : {}) }),
     sendMotion: (payload: unknown, mask?: number) => active() && host.sendMotion(payload, mask),
     subscribeMotion: (listener: (motion: DecodedGameMotion) => void) => {

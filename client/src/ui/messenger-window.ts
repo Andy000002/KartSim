@@ -9,6 +9,8 @@ import { tr } from "../i18n/locale";
  * layouts and art (messenger-art / messenger-dom); the data comes from the
  * signed-in account's messenger service (messenger/messenger-runtime).
  */
+import { showAccountToast, type OverlayDocument } from "../account/account-dialogs";
+import { formatMultiplayerError } from "../multiplayer/errors";
 import { errorCode } from "../account/account-api";
 import type { Friend, OutgoingRequest, Presence } from "../messenger/messenger-api";
 import { newClientId } from "../messenger/messenger-connection";
@@ -31,6 +33,7 @@ import { MESSENGER_STYLES } from "./messenger-styles";
 export interface MessengerWindowOptions {
   library: MessengerLibrary & TopBarArtLibrary;
   root: HTMLElement;
+  currentRoomId?(): string | undefined;
   onHover?(): void;
   onActivate?(): void;
 }
@@ -81,6 +84,20 @@ function errorText(art: MessengerArt, error: unknown): string {
     case "DATA_SERVICE_UNAVAILABLE":
     case "MESSENGER_OFFLINE": return tr("无法连接数据服务，请稍后重试。");
     default: return s("normalError", tr("发生错误。|请重试。"));
+  }
+}
+
+function roomInviteError(error: unknown): string | undefined {
+  switch (errorCode(error)) {
+    case "FRIEND_OFFLINE": return tr("好友已离线。");
+    case "GAME_INVITES_BLOCKED": return tr("对方不接收游戏邀请。");
+    case "NOT_FRIENDS": return tr("对方已经不是你的好友。");
+    case "ALREADY_IN_ROOM": return tr("该好友已在房间中。");
+    case "TIER_MATCH_ONLY": return tr("等级赛房间不能邀请好友。");
+    case "ROOM_FULL":
+    case "ROOM_RACING":
+    case "ROOM_NOT_FOUND":
+    case "ROTATION_CLOSED": return formatMultiplayerError(error);
   }
 }
 
@@ -277,6 +294,7 @@ export class MessengerWindow {
   private dockLeft = false;
   private menu?: HTMLElement;
   private inviteSelection?: string;
+  private readonly inviting = new Set<string>();
   private readonly readSent = new Map<string, number>();
   private readonly greeted = new Set<string>();
   private focusedInput?: HTMLInputElement;
@@ -956,6 +974,7 @@ export class MessengerWindow {
   /** quickMenu1 for a friend: 对话, 特别关注/取消, 屏蔽, 删除好友 邀请游戏 (加入游戏/查看信息 are not served). */
   private openFriendMenu(friend: Friend, event: MouseEvent): void {
     const source = this.dom.named("quickMenu1");
+    const roomId = this.options.currentRoomId?.();
     const items: Array<[string, () => void]> = [
       ["selectChat", () => this.openChat(friend)],
       [friend.favorite ? "deleteFavorite" : "addFavorite", () => void this.setFavorite(friend, !friend.favorite)],
@@ -1163,10 +1182,17 @@ export class MessengerWindow {
               const current = this.service?.store.friend(friend.accountId);
               if (current) this.openChat(current);
             });
-            row.addEventListener("contextmenu", event => {
+            const showActions = (event: MouseEvent) => {
               event.preventDefault();
               const current = this.service?.store.friend(friend.accountId);
               if (current) this.openFriendMenu(current, event);
+            };
+            row.addEventListener("contextmenu", showActions);
+            // Touch screens have no right button. Wait for a click so scrolling stays possible.
+            let touch = false;
+            row.addEventListener("pointerdown", event => { touch = event.pointerType === "touch"; });
+            row.addEventListener("click", event => {
+              if (touch) showActions(event);
             });
             row.addEventListener("pointerenter", () => this.options.onHover?.());
             return row;

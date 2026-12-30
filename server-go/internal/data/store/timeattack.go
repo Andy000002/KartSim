@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"kartsim/internal/data/season"
 	"net/http"
 	"strconv"
 
@@ -296,7 +297,16 @@ func (s *Store) PruneTimeAttackEntries(ctx context.Context, cutoff int64, limit 
 	if err != nil {
 		return 0, err
 	}
-	return result.RowsAffected()
+	n, err := result.RowsAffected()
+	if err != nil || n >= int64(limit) {
+		return n, err
+	}
+	result, err = s.db.ExecContext(ctx, "DELETE FROM contest_entries WHERE created_at < ? LIMIT ?", cutoff, int64(limit)-n)
+	if err != nil {
+		return n, err
+	}
+	extra, err := result.RowsAffected()
+	return n + extra, err
 }
 
 // ---- missions: training goals and duels ------------------------------------
@@ -434,7 +444,14 @@ func advanceGoals(ctx context.Context, tx *sql.Tx, run TimeAttackRun) error {
 			}
 		}
 	}
-	return nil
+	all := true
+	for i, set := range run.Goals {
+		if !goalCleared(set, i, len(set.Stages), rows) {
+			all = false
+			break
+		}
+	}
+	return seasonProgress(ctx, tx, run.AccountID, run.Now, season.Signal{Kind: "practice", Track: run.TrackID, AllGoals: all})
 }
 
 // GoalStageView is one stage of a goal set as the window shows it.

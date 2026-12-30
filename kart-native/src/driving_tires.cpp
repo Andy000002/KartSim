@@ -35,7 +35,17 @@ void applySteeringTireForces(Vehicle& vehicle, double seconds, const DrivingInpu
   const double lateralSpeed = runtime.localRightSpeed;
   const double groundSpeed = f32(js::sqrt(f32(f32(forwardSpeed * forwardSpeed) + f32(lateralSpeed * lateralSpeed))));
   const double direction = forwardSpeed > 0 ? f32(1) : f32(-1);
-  const double rawSteer = f32(input.rawSteer);
+  // Player input assist, before the CN tyre response. On repeated four-key
+  // pulls, coast the steering if current yaw alone would cross the travel
+  // direction before decay ends. Never change the trigger impulse or timers.
+  const double requested = f32(input.rawSteer);
+  const double yaw = body.angularVelocity.y * requested;
+  const bool coast = input.repeatedCountersteer && input.forward > 0 && !input.reverse &&
+    !input.steeringInverted && !motorcycle &&
+    runtime.activeDrift && !runtime.triggerPhase && runtime.driftDecay > 0 &&
+    requested * runtime.triggerRawSteer < 0 && forwardSpeed > 0 && yaw > 0 &&
+    lateralSpeed * requested < forwardSpeed * yaw * runtime.driftDecay;
+  const double rawSteer = coast ? 0 : requested;
   const double steer = f32(rawSteer * (input.steeringInverted ? f32(-1) : f32(1)));
   const double maxSteerRadians = f32(f32(RELEASE_PI * f32(tuning.maxSteerDeg)) / f32(180));
   double steeringAngle = f32(steer * maxSteerRadians);
@@ -70,7 +80,7 @@ void applySteeringTireForces(Vehicle& vehicle, double seconds, const DrivingInpu
     }
     if (road > 0 && runtime.forwardOneShot) {
       const double* roadValues = TIRE_ROAD_TABLE[road * 2];
-      if (js::abs(lateralRatio) > f32(roadValues[7]) && !(runtime.driftLifecycleB44 > 0)) {
+      if (js::abs(lateralRatio) > f32(roadValues[7]) && !(runtime.driftLifecycleB44 > 0) && !vehicle.gripRace) {
         road = 0;
         runtime.driftLifecycleB50 = 0;
         runtime.driftLifecycleB44 = f32(0.5);

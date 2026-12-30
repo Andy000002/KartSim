@@ -135,6 +135,9 @@ export interface GachaList {
 }
 
 export interface GachaDetail {
+  serverTime?: number;
+  windows?: Array<{from:number; until:number; limited:boolean}>;
+  limited?: Array<{stockId:number; left:number; count:number; weight:number; items:LotteryItem[]}>;
   lottery: {
     itemId: number; name: string; caption: string; desc: string; effect: string; dialog: string;
     /** Reward sets: one reward is drawn from each. */
@@ -170,6 +173,12 @@ export interface LotteryItemName {
 }
 
 const MESSAGES: Record<string, string> = {
+  BINGO_UNAVAILABLE: tr("BINGO活动暂未开放。"),
+  BINGO_BOARD_LOCKED: tr("当前面板已有进度，请先完成面板或领取积分奖励。"),
+  BINGO_NOT_READY: tr("当前尚未达到领奖条件。"),
+  INVALID_BINGO_SET: tr("找不到这个BINGO面板。"),
+  BINGO_COMPLETE: tr("BINGO面板已完成，请领取奖励。"),
+  BINGO_MILEAGE_READY: tr("积分已达标，请领取积分奖励。"),
   LOTTERY_CLOSED: tr("活动当前未开放。"),
   LOTTERY_NOT_FOUND: tr("找不到这个抽奖道具。"),
   PACK_NOT_FOUND: tr("该礼包已下架。"),
@@ -287,6 +296,10 @@ function ownedRef(value: unknown): OwnedItemRef {
     name: text(body.name, "材料名称"), owned: int(body.owned ?? 0, "材料数量") };
 }
 
+/** Shared response fields used by the Bingo activity. */
+export { activity as parseLotteryActivity, packs as parseLotteryPacks,
+  daily as parseLotteryDaily, ownedRef as parseOwnedItemRef };
+
 const RARITIES = new Set(["normal", "rare", "epic", "unique", "legend", "special", "ultimate"]);
 
 function rarity(value: unknown): HuntRarity | undefined {
@@ -385,6 +398,26 @@ export function parseGachaDetail(value: unknown): GachaDetail {
     packs: packs(body.packs), daily: daily(body.daily),
   };
   if (body.key) detail.key = ownedRef(body.key);
+  if (body.windows) {
+    detail.serverTime = int(body.serverTime, "服务器时间");
+    let end = 0;
+    detail.windows = list(body.windows, "奖池时段").map(raw => {
+      const row = record(raw, "奖池时段");
+      const from = int(row.from,"开始时间"), until = int(row.until,"结束时间");
+      // A zero end is the unbounded last pool (e.g. 1198 and 1253).
+      if (from < end || (until !== 0 && until <= from)) invalid("奖池时段");
+      end = until || Infinity;
+      return {from, until, limited:row.limited === true};
+    });
+  }
+  if (body.limited) detail.limited = list(body.limited, "限量奖励").map(raw => {
+    const row = record(raw, "限量奖励");
+    const left = int(row.left, "剩余"), count = int(row.count,"总数");
+    const stockId = int(row.stockId,"奖励"), weight = int(row.weight,"概率");
+    if (count < 1 || left < 0 || left > count || stockId <= 0 || weight < 1 || weight > 10000)
+      invalid("限量奖励");
+    return {stockId, left, count, weight, items:items(row.items)};
+  });
   if (body.mileage) {
     const mileage = record(body.mileage, "保底");
     detail.mileage = { points: int(mileage.points ?? 0, "保底积分"), event: mileage.event === true,
@@ -443,7 +476,7 @@ export class LotteryApi {
     return { wallet: wallet(body.wallet), items: items(body.items), purchaseId: int(body.purchaseId, "购买编号") };
   }
 
-  async claimDaily(activity: "treasureHunt" | "gacha"): Promise<DailyResult> {
+  async claimDaily(activity: "treasureHunt" | "gacha" | "bingo"): Promise<DailyResult> {
     const body = record(await this.post("/api/lottery/daily", { activity }), "每日免费");
     return { wallet: wallet(body.wallet), items: items(body.items) };
   }

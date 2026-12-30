@@ -26,6 +26,10 @@ export function localizeMiniNotice(notice: MiniNotice): MiniNotice {
     if (count) return { ...notice, title: tr("奖励箱"), message: tr(
       "奖励箱中有{count}个道具。|保管的道具在保管时间结束后将自动删除，请在到期前领取道具。", { count }) };
   }
+  if (notice.kind === "giftBox") {
+    const count = /^有(\d+)份礼物/.exec(notice.message)?.[1];
+    if (count) return { ...notice, title: tr("礼物箱"), message: tr("有{count}份礼物等待接收。|点击查看礼物箱。", { count }) };
+  }
   if (notice.kind === "quest") {
     const count = /^还有(\d+)个任务可以进行，\|点击任务按钮查看详情。$/.exec(notice.message)?.[1];
     if (count) return { ...notice, title: tr(notice.title), message: tr(
@@ -38,11 +42,34 @@ export function localizeMiniNotice(notice: MiniNotice): MiniNotice {
   return notice;
 }
 
+/** Kept outside the server list so it never triggers a reminder popup. */
+export function clientUpdateNotice(): MiniNotice {
+  return { kind: "update", title: tr("耀竹城更新"),
+    message: tr("新增 9 辆迅赛车、7 张地图|单人游戏 → 故事模式|《未知的尖端城市》共 20 关") };
+}
+
+// One message per original 迷你提示窗 page, using the existing arrows.
+// Only authored and account notices take part in automatic pop-ups.
+const updates: ReadonlyArray<() => MiniNotice> = [
+  () => ({ kind: "update", title: tr("竞速与道具赛更新"),
+    message: tr("多人游戏新增个人等级赛|竞速和道具均可参加|单人游戏可挑战竞争排位赛") }),
+  () => ({ kind: "update", title: tr("跑跑通行证与活动"),
+    message: tr("大厅查看通行证和签到任务|繁荣兑换所和合成已开放|限时活动请查看开放时间") }),
+  () => ({ kind: "update", title: tr("故事模式更新"),
+    message: tr("登录后同步 53 章故事进度|首次通关可领取奖励|多人目标按比赛结算累计") }),
+  clientUpdateNotice,
+];
+
+export function clientUpdatePages(): MiniNotice[] {
+  return updates.map(page => page());
+}
+
 export interface NoticerOptions {
   library: BmlLibrary;
   root: HTMLElement;
   api: MenusApi;
   onRewardBox?(): void;
+  onGiftBox?(): void;
   onQuests?(): void;
   onActivate?(): void;
 }
@@ -75,14 +102,14 @@ export class Noticer {
     return this.shown;
   }
 
-  /** The taskbar button: show the latest notices, or hide the bubble. */
+  /** Open on the update page from the taskbar. Automatic reminders still open on the first server page. */
   async toggle(): Promise<void> {
     if (this.shown) {
       this.hide();
       return;
     }
     await this.refresh(false);
-    this.page = 0;
+    this.page = this.notices.length;
     await this.show();
   }
 
@@ -106,9 +133,11 @@ export class Noticer {
       return;
     }
     if (this.disposed) return;
+    const updateIndex = this.page - this.notices.length;
     // Rewards are taken automatically, so they never open the bubble.
     this.notices = result.notices.filter(notice => notice.kind !== "rewardBox");
-    this.page = Math.min(this.page, Math.max(0, this.notices.length - 1));
+    this.page = updateIndex >= 0 ? this.notices.length + updateIndex
+      : Math.min(this.page, Math.max(0, this.notices.length - 1));
     // Only admin notices open the bubble; quest reminders wait for the button.
     const important = this.notices.filter(notice => notice.kind === "notice");
     if (auto && JSON.stringify(important) !== this.seen && important.length && !this.suspended) {
@@ -182,28 +211,29 @@ export class Noticer {
 
   private state(entry: Node): NodeState {
     const rawNotice = this.notices[this.page];
-    const notice = rawNotice && localizeMiniNotice(rawNotice);
+    const notice = rawNotice ? localizeMiniNotice(rawNotice) : updates[this.page - this.notices.length]!();
     switch (nodeName(entry)) {
       case "noticerClose": return { label: tr("关闭"), action: () => this.hide() };
-      case "noticePageInfo": return { text: this.notices.length ? `${this.page + 1}/${this.notices.length}` : "0/0" };
+      case "noticePageInfo": return { text: `${this.page + 1}/${this.notices.length + updates.length}` };
       case "scrollLeft": return { label: tr("上一条"), action: () => this.turn(-1) };
       case "scrollRight": return { label: tr("下一条"), action: () => this.turn(1) };
-      case "noticeTitle": return paintText(notice?.title ?? "", { size: 14, bold: true, align: "center", middle: true,
+      case "noticeTitle": return paintText(notice.title, { size: 14, bold: true, align: "center", middle: true,
         color: "rgb(84,100,129)" });
       case "noticeMsg": {
-        const open = notice?.kind === "rewardBox" ? this.options.onRewardBox
-          : notice?.kind === "quest" ? this.options.onQuests : undefined;
-        const text = paintText(notice?.message ?? tr("没有新的提示。"), { size: 14, align: "center", middle: true,
+        const open = notice.kind === "rewardBox" ? this.options.onRewardBox
+          : notice.kind === "giftBox" ? this.options.onGiftBox
+          : notice.kind === "quest" ? this.options.onQuests : undefined;
+        const text = paintText(notice.message, { size: 14, align: "center", middle: true,
           color: "rgb(84,100,129)", lineGap: 5 });
-        return open ? { ...text, label: notice!.title, action: () => { this.hide(); open(); } } : text;
+        return open ? { ...text, label: notice.title, action: () => { this.hide(); open(); } } : text;
       }
     }
     return {};
   }
 
   private turn(step: number): void {
-    if (!this.notices.length) return;
-    this.page = (this.page + step + this.notices.length) % this.notices.length;
+    const pages = this.notices.length + updates.length;
+    this.page = (this.page + step + pages) % pages;
     this.options.onActivate?.();
     this.view?.render();
   }

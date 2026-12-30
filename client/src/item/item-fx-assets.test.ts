@@ -174,7 +174,10 @@ test("every item model assembles with the real scene assembler and renders at it
         presenter.kartEffect("A", "reverse", 6500, 3000);
         presenter.kartEffect("B", "escapeShield", 6800, 2000);
       }],
-      [7100, () => presenter.kartEffect("B", "shrink", 7100, 1500)],
+      [7100, () => {
+        presenter.hit({ useId: 18, itemId: ItemIdx.thunderbolt, victimId: "B", result: "hit", atMs: 7100 });
+        presenter.kartEffect("B", "hold", 7100, 1500);
+      }],
       // Phase 3: EMP on a freed racer, a headband / a lucci UFO, eating, a passive devil block.
       [7200, () => {
         presenter.kartEffect("C", "emp", 7200, 1500);
@@ -190,9 +193,26 @@ test("every item model assembles with the real scene assembler and renders at it
         presenter.used({ useId: 42, itemId: ItemIdx.waterMine, userId: "C", targets: [], startMs: 7300, etaMs: 0,
           point: { x: 120, y: 10, z: 194 } });
       }],
+      [7500, () => {
+        presenter.used({ useId: 43, itemId: ItemIdx.ghost, userId: "A", targets: ["A"], startMs: 7500, etaMs: 0 });
+        presenter.used({ useId: 44, itemId: ItemIdx.rollingBomb, userId: "B", targets: [], startMs: 7500, etaMs: 0,
+          point: { x: 120, y: 10, z: 201 } });
+      }],
       [7800, () => {
         presenter.hit({ useId: 40, itemId: ItemIdx.ufo, victimId: "B", result: "hit", variant: "headband", atMs: 7800 });
         presenter.kartEffect("B", "slow", 7800, 1500);
+      }],
+      [8500, () => {
+        presenter.used({ useId: 45, itemId: ItemIdx.rollingCokeBomb, userId: "A", targets: [],
+          startMs: 8500, etaMs: 2000, point: { x: 100, y: 10, z: 160 } });
+        presenter.used({ useId: 46, itemId: ItemIdx.rollingInfectedBomb, userId: "B", targets: [],
+          startMs: 8500, etaMs: 2000, point: { x: 120, y: 10, z: 200 } });
+      }],
+      [10500, () => {
+        presenter.hit({ useId: 45, itemId: ItemIdx.rollingCokeBomb, victimId: "B", result: "hit", atMs: 10500 });
+        presenter.kartEffect("B", "trap", 10500, 2500, { itemId: ItemIdx.rollingCokeBomb });
+        presenter.hit({ useId: 46, itemId: ItemIdx.rollingInfectedBomb, victimId: "C", result: "hit", atMs: 10500 });
+        presenter.kartEffect("C", "trap", 10500, 2000, { itemId: ItemIdx.rollingInfectedBomb });
       }],
     ]);
     // Until the cloud (Use 666 + Set 10000 from 5000) has gone.

@@ -15,13 +15,16 @@ import (
 
 // Settlement is one finished race reported by a game node.
 type Settlement struct {
-	RaceID    string
-	RoomID    string
-	Gameplay  string
-	TrackID   string
-	Snapshot  string
-	CreatedAt int64
-	Results   []SettledResult
+	SeasonVerified, Tier, Rotation bool
+	TierSeason                     int
+	TierAt, ReceivedAt             int64
+	RaceID                         string
+	RoomID                         string
+	Gameplay                       string
+	TrackID                        string
+	Snapshot                       string
+	CreatedAt                      int64
+	Results                        []SettledResult
 	// Rewards are credited to registered accounts when the race is new.
 	// Amounts already include the configured rates; the daily caps of
 	// RewardDay (a Beijing day) apply here.
@@ -49,9 +52,10 @@ type ConsumedItem struct {
 
 // SettledReward is what one account earned in a race.
 type SettledReward struct {
-	AccountID string
-	Exp       int64
-	Lucci     int64
+	BonusLucci int64 // Included in Lucci, excluded from rate-based bonuses.
+	AccountID  string
+	Exp        int64
+	Lucci      int64
 	// Finished says the node rewarded the racer as a finisher: the admin-set
 	// per-race grant (EconomySettings.Race) is added for it.
 	Finished bool
@@ -71,13 +75,15 @@ type CreditedReward struct {
 
 // SettledResult is one ranked racer; AccountID is empty for guests.
 type SettledResult struct {
-	PlayerID  string
-	AccountID string
-	Name      string
-	Rank      int
-	ElapsedMs *int
-	Points    int
-	Team      int // 1 or 2 in a team race, else 0
+	Left                                                    bool
+	Kart, Balloon, Boosts, WaterUses, WaterHits, RocketHits int
+	PlayerID                                                string
+	AccountID                                               string
+	Name                                                    string
+	Rank                                                    int
+	ElapsedMs                                               *int
+	Points                                                  int
+	Team                                                    int // 1–4 in a team race, else 0
 	// DistanceMeters is how far along the track the racer got; Camera says
 	// it raced with a replay camera (item category 12) equipped.
 	DistanceMeters int
@@ -97,6 +103,9 @@ type SettledResult struct {
 // from their stacks in the same transaction, never below 0; a duplicate
 // race takes nothing again.
 func (s *Store) SaveSettlement(ctx context.Context, in Settlement) (duplicate bool, credited []CreditedReward, err error) {
+	if in.Tier && len(in.Results) != 8 {
+		in.Tier = false
+	}
 	in.Results = bestResultPerAccount(in.Results)
 	err = inEconomyTx(ctx, s.db, nil, func(tx *sql.Tx) error {
 		duplicate, credited = false, nil
@@ -113,6 +122,13 @@ func (s *Store) SaveSettlement(ctx context.Context, in Settlement) (duplicate bo
 		if inserted == 0 {
 			duplicate = true
 			return nil
+		}
+		if in.Tier {
+			var err error
+			in.Tier, err = settleTier(ctx, tx, in)
+			if err != nil {
+				return err
+			}
 		}
 		clubs, err := racerClubs(ctx, tx, in.Results)
 		if err != nil {
@@ -151,6 +167,14 @@ func (s *Store) SaveSettlement(ctx context.Context, in Settlement) (duplicate bo
 				// And to the rider's quests (MENUS.md 2); a clubmate in the race counts on the club quest.
 				race := raceQuestResult(in, racer)
 				race.ClubMates = clubMates(clubs, racer.AccountID)
+				if in.SeasonVerified {
+					if err := s.storyRace(ctx, tx, racer.AccountID, race, in.CreatedAt); err != nil {
+						return err
+					}
+				}
+				if err := recordSeasonRace(ctx, tx, in, racer, race); err != nil {
+					return err
+				}
 				if err := addQuestProgress(ctx, tx, racer.AccountID, race, in.CreatedAt); err != nil {
 					return err
 				}
@@ -251,12 +275,21 @@ func (s *Store) creditRaceRewards(ctx context.Context, tx *sql.Tx, in Settlement
 	if len(ids) == 0 {
 		return credited, nil
 	}
+	paired, err := raceCouples(ctx, tx, in)
+	if err != nil {
+		return nil, err
+	}
 	settings, err := s.economySettings(ctx, tx)
 	if err != nil {
 		return nil, err
 	}
 	for _, id := range ids {
 		reward := byAccount[id]
+		if paired[id] {
+			// 对戒 23:5 applies only to normal rewards, before daily caps.
+			reward.Exp = rewards.ApplyRate(reward.Exp, 1.22)
+			reward.Lucci = rewards.ApplyRate(reward.Lucci-reward.BonusLucci, 1.22) + reward.BonusLucci
+		}
 		l, err := s.lockLedger(ctx, tx, id, in.CreatedAt)
 		if errors.Is(err, errAccountNotFound) {
 			continue // a guest id, or an account that is gone

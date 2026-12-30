@@ -28,6 +28,7 @@ import (
 
 	"kartsim/internal/game/cheat"
 	"kartsim/internal/game/itemmode"
+	"kartsim/internal/shared/competition"
 	"kartsim/internal/shared/contract"
 )
 
@@ -41,8 +42,12 @@ const itemLoadingWindowMs = 90_000
 // maxPointComponent bounds the coordinates of a reported point.
 const maxPointComponent = 1e6
 
+func itemGameplay(g string) bool {
+	return competition.IsSpecialItem(g) || g == "item" || g == competition.ItemRP || g == competition.TierItem
+}
+
 func isItemChannel(channel string) bool {
-	return channel == "itemIndiCombine" || channel == "itemTeamCombine"
+	return channel == "tierMatching_itemNewItemIndi" || channel == "bokbulbokItemNewItemIndi" || channel == "itemIndiCombine" || channel == "itemTeamCombine"
 }
 
 // newItemRandom is the default random source of an item race: a PCG seeded
@@ -55,7 +60,7 @@ func newItemRandom() itemmode.Random {
 
 // initializeItemTrack gives a new item room the default item track.
 func (l *Lobby) initializeItemTrack(r *room) {
-	if r.gameplay == "item" && l.items != nil {
+	if circuitItem(r.gameplay) && l.items != nil {
 		r.trackID = l.items.DefaultTrack
 	}
 }
@@ -68,8 +73,11 @@ var customTrackPattern = regexp.MustCompile(`^custom_[0-9a-z]{6,16}$`)
 // tracks and the published 地图工坊 maps with item boxes (TRACK_NOT_ITEM);
 // other rooms follow their gameplay's rules.
 func (l *Lobby) validateTrack(r *room, trackID string) error {
-	if r.gameplay != "item" {
-		return validateTrack(r, trackID)
+	if err := validateTrack(r, trackID); err != nil {
+		return err
+	}
+	if competition.IsFlag(r.gameplay) || !itemGameplay(r.gameplay) {
+		return nil
 	}
 	if l.items == nil {
 		return fail(http.StatusBadRequest, "INVALID_TRACK")
@@ -84,9 +92,9 @@ func (l *Lobby) validateTrack(r *room, trackID string) error {
 }
 
 // validateRandomTrack checks a random-track code: item rooms accept the
-// codes of the item pools (3-7 hot1-hot5, 0 all, 8 new, 30 reverse).
+// codes of the item pools (3-7 hot1-hot5, 0 all, 8 new, 20 crazy, 30 reverse).
 func (l *Lobby) validateRandomTrack(r *room, code int) error {
-	if r.gameplay != "item" {
+	if !circuitItem(r.gameplay) {
 		return validateRandomTrack(r, code)
 	}
 	if l.items == nil || l.items.Pool(code) == nil {
@@ -102,7 +110,7 @@ func (l *Lobby) chooseTrack(r *room) string {
 		return r.trackID
 	}
 	pool := randomTrackPool(r)
-	if r.gameplay == "item" && r.randomTrackCode != nil && l.items != nil {
+	if circuitItem(r.gameplay) && r.randomTrackCode != nil && l.items != nil {
 		pool = l.items.Pool(*r.randomTrackCode)
 		if len(pool) == 0 {
 			pool = []string{l.items.DefaultTrack}
@@ -127,7 +135,7 @@ func (l *Lobby) chooseTrack(r *room) string {
 // check reported (C.6; none for guests, or every racer unlimited with
 // KART_ITEM_CHANGERS=infinite).
 func (l *Lobby) startItemRace(r *room, rc *race, check *ownershipCheck) {
-	if r.gameplay != "item" || l.items == nil {
+	if !itemGameplay(r.gameplay) || l.items == nil {
 		return
 	}
 	table := itemmode.TableIndividual
@@ -138,7 +146,7 @@ func (l *Lobby) startItemRace(r *room, rc *race, check *ownershipCheck) {
 	for i, id := range rc.rosterIDs {
 		members[i] = itemmode.Member{ID: id, Team: rc.rosterTeams[id]}
 		if i < len(rc.rosterEquipment) {
-			members[i].Equipment = equipmentOf(rc.rosterEquipment[i])
+			members[i].Equipment = raceEquipment(rc, id, rc.rosterEquipment[i])
 		}
 		switch account := rc.rosterAccounts[id]; {
 		case l.itemChangers:
@@ -146,9 +154,12 @@ func (l *Lobby) startItemRace(r *room, rc *race, check *ownershipCheck) {
 		case account != "" && check != nil:
 			members[i].Changers = check.changers[account]
 		}
+		if rc.freeSwap(id) && members[i].Changers.Slot >= 0 {
+			members[i].Changers.Slot++
+		}
 	}
 	items, err := itemmode.NewRace(l.items, table, members, l.itemRandom(),
-		itemmode.Options{RaceID: rc.id, TrackID: rc.trackID})
+		itemmode.Options{RaceID: rc.id, TrackID: rc.trackID, Gameplay: r.gameplay})
 	if err != nil {
 		l.log.Error("item race not started", "error", err)
 		return
@@ -157,13 +168,21 @@ func (l *Lobby) startItemRace(r *room, rc *race, check *ownershipCheck) {
 	rc.item = obj{{"ruleset", itemRuleset}, {"table", table}}
 }
 
-// equipmentOf reads the passive slots of a frozen equipment document.
-func equipmentOf(raw json.RawMessage) itemmode.Equipment {
+func (rc *race) freeSwap(id string) bool {
+	return rc.seasonDraws != nil && rc.seasonDraws.Draws[id].Items["7"] == 1
+}
+func equipmentOf(raw json.RawMessage) itemmode.Equipment { return raceEquipment(nil, "", raw) }
+
+// raceEquipment reads the passive slots of a frozen equipment document.
+func raceEquipment(rc *race, id string, raw json.RawMessage) itemmode.Equipment {
 	var doc struct {
 		ItemIDs map[string]int `json:"itemIds"`
 	}
 	if json.Unmarshal(raw, &doc) != nil {
 		return itemmode.Equipment{}
+	}
+	if rc != nil {
+		rc.seasonDraws.Apply(id, doc.ItemIDs)
 	}
 	return itemmode.EquipmentFromItemIDs(doc.ItemIDs)
 }
@@ -194,7 +213,7 @@ func (l *Lobby) flushItemStart(r *room) {
 func (l *Lobby) emitSlots(r *room, notice itemmode.SlotsNotice) {
 	if client := l.clients[notice.PlayerID]; client != nil && client.roomID == r.id {
 		event := itemEvent(r, "slots", field{"slots", notice.Slots})
-		event = withIcons(event, notice.Icons)
+		event = withSlotDetails(event, notice.Icons, r.race.items.Rounds(notice.PlayerID))
 		event = append(event, field{"changers", changersObj(r.race.items.Changers(notice.PlayerID))})
 		// A reason always comes with the item it explains; a racer that
 		// starts empty is told its slots and changers alone.
@@ -224,9 +243,11 @@ func changersObj(state itemmode.ChangerState) obj {
 	return obj{{"slot", state.Slot}, {"item", state.Item}, {"itemArmed", state.ItemArmed}}
 }
 
-// withIcons adds "slotIcons" (per-slot special booster icon ids, 0 for the
-// item's own icon) when a held item has one.
-func withIcons(event obj, icons []int) obj {
+// Only the owner receives icon overrides and the remaining shots in each slot.
+func withSlotDetails(event obj, icons, rounds []int) obj {
+	if rounds != nil {
+		event = append(event, field{"slotRounds", rounds})
+	}
 	if icons != nil {
 		event = append(event, field{"slotIcons", icons})
 	}
@@ -237,7 +258,7 @@ func withIcons(event obj, icons []int) obj {
 func (l *Lobby) slotsReply(r *room, playerID string, sequence int) obj {
 	items := r.race.items
 	reply := itemEvent(r, "slots", field{"sequence", sequence}, field{"slots", items.Slots(playerID)})
-	reply = withIcons(reply, items.Icons(playerID))
+	reply = withSlotDetails(reply, items.Icons(playerID), items.Rounds(playerID))
 	return append(reply, field{"changers", changersObj(items.Changers(playerID))})
 }
 
@@ -250,6 +271,9 @@ func itemConsumed(rc *race) []contract.ConsumedItem {
 	for _, id := range rc.rosterIDs {
 		account := rc.rosterAccounts[id]
 		slot, item := rc.items.Consumed(id)
+		if rc.freeSwap(id) && slot > 0 {
+			slot--
+		}
 		if account == "" {
 			continue
 		}
@@ -288,7 +312,9 @@ func (l *Lobby) itemCommand(c *Client, in Request) (obj, error) {
 		return nil, err
 	}
 	rc := r.race
-	if r.gameplay != "item" || rc.items == nil {
+	// The ruleset stays on the podium after the live item state is gone.
+	// Late commands still pass through the sequence and phase checks.
+	if !itemGameplay(r.gameplay) || rc.item == nil {
 		return nil, fail(http.StatusBadRequest, "ITEM_UNAVAILABLE")
 	}
 	if !rc.isLoaded(c.playerID) {
@@ -393,7 +419,7 @@ func (l *Lobby) itemCube(r *room, c *Client, in Request, sequence int, now int64
 	if grant.Reason != "" {
 		reply = append(reply, field{"reason", grant.Reason})
 	}
-	reply = withIcons(append(reply, field{"slots", grant.Slots}), grant.Icons)
+	reply = withSlotDetails(append(reply, field{"slots", grant.Slots}), grant.Icons, r.race.items.Rounds(c.playerID))
 	reply = append(reply, field{"changers", changersObj(r.race.items.Changers(c.playerID))})
 	l.emitScans(r, notices)
 	if grant.Lucci > 0 {
@@ -417,8 +443,12 @@ func (l *Lobby) itemUse(r *room, c *Client, in Request, sequence int, now int64)
 	if err != nil {
 		return nil, err
 	}
+	axis, err := optionalVector(in, "axis")
+	if err != nil {
+		return nil, err
+	}
 	result, err := r.race.items.UseItem(itemmode.UseRequest{PlayerID: c.playerID, ItemID: itemID,
-		TargetID: targetID, Point: point, Now: now, Standings: itemStandings(r.race)})
+		TargetID: targetID, Point: point, Axis: axis, Now: now, Standings: itemStandings(r.race)})
 	if err != nil {
 		return nil, itemFailure(err)
 	}
@@ -428,7 +458,7 @@ func (l *Lobby) itemUse(r *room, c *Client, in Request, sequence int, now int64)
 	}
 	if l.itemCheat(r, c, cheat.ItemEvent{Kind: cheat.ItemUse, PlayerID: c.playerID, UseID: use.ID,
 		ItemID: use.ItemID, At: now, Targets: use.Targets, StartAt: use.StartAt, EtaMs: use.EtaMs,
-		Count: use.Count, Point: cheatPoint(use.Point)}) {
+		Count: use.Count, Point: cheatPoint(use.Point), Objects: itemObjects(use)}) {
 		return nil, errCheatDetected()
 	}
 	event := itemEvent(r, "used", field{"playerId", c.playerID}, field{"useId", use.ID},
@@ -441,12 +471,14 @@ func (l *Lobby) itemUse(r *room, c *Client, in Request, sequence int, now int64)
 		// A double rocket (useTwoRocket / useTwoGoldRocket, ITEM_MODE.md C.2).
 		event = append(event, field{"count", use.Count})
 	}
+	event = withObjects(event, use)
 	l.broadcastPeerEvent(r, c, event)
 	l.emitScans(r, result.Notices)
 	for _, gain := range result.Gains {
 		l.emitSlots(r, gain)
 	}
-	reply := withIcons(append(slices.Clone(event), field{"sequence", sequence}, field{"slots", result.Slots}), result.Icons)
+	reply := withSlotDetails(append(slices.Clone(event), field{"sequence", sequence}, field{"slots", result.Slots}),
+		result.Icons, r.race.items.Rounds(c.playerID))
 	return append(reply, field{"changers", changersObj(r.race.items.Changers(c.playerID))}), nil
 }
 
@@ -462,18 +494,44 @@ func (l *Lobby) itemPlace(r *room, c *Client, in Request, sequence int, now int6
 	if point == nil {
 		return nil, invalid("point")
 	}
-	use, err := r.race.items.Place(c.playerID, useID, *point, now)
+	axis, err := optionalVector(in, "axis")
+	if err != nil {
+		return nil, err
+	}
+	use, err := r.race.items.PlaceRow(c.playerID, useID, *point, axis, now)
 	if err != nil {
 		return nil, itemFailure(err)
 	}
 	if l.itemCheat(r, c, cheat.ItemEvent{Kind: cheat.ItemPlace, PlayerID: c.playerID, UseID: use.ID,
-		ItemID: use.ItemID, At: now, Point: cheatPoint(use.Placed)}) {
+		ItemID: use.ItemID, At: now, Point: cheatPoint(use.Placed), Objects: itemObjects(use)}) {
 		return nil, errCheatDetected()
 	}
 	event := itemEvent(r, "placed", field{"useId", use.ID}, field{"itemId", use.ItemID},
 		field{"playerId", use.PlayerID}, field{"point", pointObj(*use.Placed)})
+	event = withObjects(event, use)
 	l.broadcastPeerEvent(r, c, event)
 	return append(slices.Clone(event), field{"sequence", sequence}), nil
+}
+
+// Include every server-assigned ID in a single use/place for the guard.
+func itemObjects(use *itemmode.Use) []cheat.ItemObject {
+	var objects []cheat.ItemObject
+	for _, part := range use.Objects {
+		objects = append(objects, cheat.ItemObject{UseID: part.ID, Point: *cheatPoint(part.ObjectPoint())})
+	}
+	return objects
+}
+
+// Additional obstacles use the normal hit, removal and escape protocol.
+func withObjects(event obj, use *itemmode.Use) obj {
+	if len(use.Objects) == 0 {
+		return event
+	}
+	objects := make([]obj, 0, len(use.Objects))
+	for _, part := range use.Objects {
+		objects = append(objects, obj{{"useId", part.ID}, {"point", pointObj(*part.ObjectPoint())}})
+	}
+	return append(event, field{"objects", objects})
 }
 
 // hitDefences are the "by" values of a hit report, and hitVariants its
@@ -543,6 +601,9 @@ func (l *Lobby) itemHit(r *room, c *Client, in Request, sequence int, now int64)
 	}
 	if err != nil {
 		return nil, itemFailure(err)
+	}
+	if fresh && r.race.flag != nil {
+		l.flagHit(r, hit, now)
 	}
 	event := itemEvent(r, "hit", field{"playerId", hit.VictimID}, field{"useId", hit.UseID},
 		field{"itemId", hit.ItemID})
@@ -658,19 +719,23 @@ func itemFailure(err error) error {
 // optionalPoint reads "point": absent or null is nil; otherwise an object
 // of finite numbers x, y and z (client coordinates) within ±1e6.
 func optionalPoint(in Request) (*itemmode.Point, error) {
-	raw, ok := in.get("point")
+	return optionalVector(in, "point")
+}
+
+func optionalVector(in Request, name string) (*itemmode.Point, error) {
+	raw, ok := in.get(name)
 	if !ok || kindOf(raw) == kindNull {
 		return nil, nil
 	}
 	var fields map[string]json.RawMessage
 	if kindOf(raw) != kindObject || json.Unmarshal(raw, &fields) != nil {
-		return nil, invalid("point")
+		return nil, invalid(name)
 	}
 	var values [3]float64
 	for i, key := range []string{"x", "y", "z"} {
 		value, ok := doubleValue(fields[key])
 		if !ok || math.IsNaN(value) || math.Abs(value) > maxPointComponent {
-			return nil, invalid("point")
+			return nil, invalid(name)
 		}
 		values[i] = value
 	}

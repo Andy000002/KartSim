@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { gameLocale, resourceLocale, tr } from "./locale";
+import { gameLocale, resourceLocale, showLanguagePicker, tr } from "./locale";
 import { readMainMenuStrings, type MainMenuNode } from "../ui/main-menu-view";
 import { readStringBag } from "../ui/item-hud-assets";
 import { formatDownloadTitle } from "../ui/startup-loading-skin";
@@ -72,5 +72,16 @@ test("native us values and empty resource rows use the selected language", () =>
   withSavedLocale("ko", () => {
     assert.equal(resourceLocale(), "kr");
     assert.equal(readMainMenuStrings(bag).get("empty"), "설정");
+  });
+});
+
+test("固定中文的私服不显示语言切换，译文目录仍然完整", () => {
+  const picker = { hidden: false };
+  const doc = { querySelector: () => picker } as unknown as Document;
+  showLanguagePicker(doc, false);
+  assert.equal(picker.hidden, false);
+  for (const locale of ["ko", "en"]) withSavedLocale(locale, () => {
+    for (const label of ["在线有礼", "繁荣兑换所", "切换语言后将重新加载游戏。", "游戏即将开始，稍等一下哦~。"])
+      assert.notEqual(tr(label), label);
   });
 });

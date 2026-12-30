@@ -9,6 +9,8 @@
  * countdown digits of stage_/speedIndiGame/screenui.bml.
  */
 
+import { UPDATE_TABLES } from "../codecs/client-update";
+
 export interface SlotRect { left: number; top: number; right: number; bottom: number }
 export interface SlotImage { width: number; height: number; pixels: Uint8Array }
 
@@ -132,7 +134,8 @@ export class ItemSlotResources {
     const deps = this.dependencies;
     const task = (async () => {
       try {
-        const file = deps.findResource(this.library, `${slotFolder}/${name}.png`, slotContainer);
+        const owner = updateIcons.has(name) ? UPDATE_TABLES : slotContainer;
+        const file = deps.findResource(this.library, `${slotFolder}/${name}.png`, owner);
         cache.set(idx, await deps.decodeTexture(await file.bytes()));
       } catch {
         cache.set(idx, null);
@@ -166,10 +169,13 @@ export interface ItemSlotOverlay {
   countdownMs?: number;
   /** Per slot, an animal booster icon id drawn instead of item<idx>.png (ITEM_MODE.md C.3). */
   icons?: ReadonlyArray<number | undefined>;
+  /** Remaining shots, drawn with the original 미사일숫자 atlas. */
+  rounds?: readonly number[];
 }
 
 const slotFolder = "item/slot";
 const slotContainer = "item.rho";
+const updateIcons = new Set(["item139", "item_s139", "animal266"]);
 const screenUiPath = "stage_/speedIndiGame/screenui.bml";
 const screenUiContainer = "stage_speedIndiGame.rho";
 /** screenui addResFolder order: /stage/common/ resolves 미사일숫자 first. */
@@ -392,6 +398,17 @@ export function buildItemSlotCommands(definition: ItemSlotDefinition,
   });
   const ordered = reorderProgress === undefined ? icons : [...icons].reverse();
   const commands = [...frames, ...ordered.filter(command => command !== undefined)];
+  const timer = definition.resources?.timer;
+  if (timer && overlay?.rounds) {
+    overlay.rounds.forEach((shots, index) => {
+      const icon = icons[index];
+      if (!shots || !icon || (index === 0 && countdownText(overlay.countdownMs))) return;
+      // Keep the number on its icon while the slots swap.
+      const { right, bottom } = icon.worldRect;
+      commands.push(...timerDigits(timer, String(shots), { right, bottom,
+        left: right - timer.glyphWidth, top: bottom - timer.glyphHeight }));
+    });
+  }
   if (overlay) commands.push(...slotOverlayCommands(definition, count, overlay));
   return commands;
 }

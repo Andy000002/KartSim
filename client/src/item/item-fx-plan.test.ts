@@ -20,7 +20,8 @@ const fx = <K extends ItemFx["kind"]>(item: ItemFx | undefined, kind: K): Extrac
 };
 
 test("every model and sound the presenter uses resolves to one original file", async () => {
-  const { library, plan: built } = await plan();
+  const { library, catalog, plan: built } = await plan();
+  for (const item of catalog.items) assert.ok(built.items.has(item.idx), item.name);
   assert.ok(built.models.length >= 40, `${built.models.length} models`);
   for (const model of built.models) {
     assert.equal(library.exactCanonicalCandidates(model.path).length, 1, model.path);
@@ -96,6 +97,16 @@ test("the table follows the base-0 item.bml states", async () => {
     ["item/waterBomb/item00.1s", "item/waterBomb/item01.1s", 1000, "sound_/fx/item/waterBomb/set.ogg",
       "item/common/물방울갇힘_일반.1s"]);
 
+  const coke = fx(items.get(ItemIdx.rollingCokeBomb), "throw");
+  const infected = fx(items.get(ItemIdx.rollingInfectedBomb), "throw");
+  assert.deepEqual([coke.flight.path, coke.set.path, coke.kart.trap?.model?.path], [
+    "item/rollingCokeBomb/item00.1s", "item/rollingCokeBomb/item01.1s", "item/common/물방울갇힘_콜라.1s",
+  ]);
+  assert.deepEqual([infected.flight.path, infected.set.path, infected.kart.trap?.model?.path,
+    infected.kart.trap?.after?.lifeMs], [
+    "item/rollingInfectedBomb/item00.1s", "item/common/물방울터짐.1s", "item/rollingInfectedBomb/fired02.1s", 5000,
+  ]);
+
   const timeBomb = fx(items.get(ItemIdx.timeBomb), "timeBomb");
   assert.deepEqual([timeBomb.carried.key, timeBomb.carried.lifeMs, timeBomb.burst.path, timeBomb.burst.lifeMs],
     ["item/waterBomb/item00.1s#carriedBalloon", 3000, "item/common/물방울터짐.1s", 1000]);
@@ -121,6 +132,8 @@ test("the table follows the base-0 item.bml states", async () => {
   assert.deepEqual([thunder.launch, thunder.warning, thunder.strike!, thunder.affect].map(model =>
     [model.path.split("/").at(-1), model.lifeMs]),
   [["벼락_던짐.1s", 500], ["벼락_예고.1s", 1000], ["벼락_피격.1s", 600], ["벼락_피격진행.1s", 1500]]);
+  assert.equal(thunder.kart.hold?.model, thunder.affect);
+  assert.equal(thunder.kart.shrink, undefined);
   assert.equal(thunder.block.model?.path, "item/thunderbolt/벼락_방어.1s");
 
   const devil = fx(items.get(ItemIdx.devil), "curse");
@@ -193,6 +206,10 @@ test("every special item (ITEM_MODE.md C.4) is staged from its own folder and va
     assert.deepEqual([missile.kart.slow?.model, tail(missile.kart.slow?.sound), tail(missile.kart.slow?.afterSound)],
       [undefined, `${folder}/rocketuse.ogg`, `${folder}/rocketend.ogg`]);
   }
+  const cash = fx(items.get(ItemIdx.cashPlusRocket), "projectile");
+  assert.equal(tail(cash.flight.path), "cashPlusRocket/캐시플러스미사일.1s");
+  assert.equal(tail(cash.kart.slow?.sound), "cashPlusRocket/rocketuse.ogg");
+  assert.equal(cash.kart.slow?.afterSound, undefined);
   // Lockdown / block missile: AffectMain holds, SetEmp after CountDown, AffectSub slows.
   for (const [idx, flight] of [[104, "lockdownRocket/EMP투척.1s"], [117, "lockdownRocket/네모미사일.1s"]] as const) {
     const lockdown = fx(items.get(idx), "projectile");

@@ -2,6 +2,7 @@ import { reportRaceError } from "./race-error-report";
 import { tr } from "../i18n/locale";
 import { cheatKickMessage, cheatKickOf, type CheatKick } from "./cheat-kick";
 import type { LobbyRoom } from "./lobby-actions";
+import type { LobbyDialogView } from "./lobby-dialogs";
 import { disposeNodeClients, dropNodeClients, enterRaceHost, measureForRoom, roomCameHome,
   type NodeAssignment, type RaceHostLobby } from "./race-host";
 
@@ -29,7 +30,7 @@ export interface LobbyLifecycleHost {
     update(room: LobbyRoom, busy: boolean, connected: boolean): void;
     activateReadyShortcut(): void;
   };
-  dialog?: Disposable & { setBusy(busy: boolean): void };
+  dialog?: LobbyDialogView;
   trackSelect?: Disposable;
   garage?: Disposable;
   loadingView?: Disposable;
@@ -73,6 +74,7 @@ export function bindLobbyClient(host: LobbyLifecycleHost): void {
       if (current()) void enterRaceHost(nodes, event as NodeAssignment);
       return;
     }
+    if (typed?.type === "left" && current()) roomCameHome(nodes, (event as { roomId?: string }).roomId);
     host.receive(event);
     if (typed?.type === "room" && current()) roomCameHome(nodes, typed.room?.roomId);
     if (current() && !nodes.raceClient) measureForRoom(nodes, host.state.room?.roomId);
@@ -88,13 +90,16 @@ export function bindLobbyClient(host: LobbyLifecycleHost): void {
     }
     host.connected = false;
     dropNodeClients(nodes);
+    // Detach the room before disposing a visible race. Its normal return
+    // would otherwise remount the room just before we destroy it.
+    const previousRoom = host.state.room;
+    host.state.room = undefined;
     host.startCoordinator?.reset();
     host.cancelDialog();
     // The server already took this player out of the room. The cached
     // snapshot (still racing or on the podium) could never be left without
     // a connection, so drop it and show the room list behind it.
-    if (host.state.room) {
-      host.state.room = undefined;
+    if (previousRoom) {
       ++host.generation;
       host.roomView?.dispose();
       host.roomView = undefined;
@@ -143,7 +148,7 @@ export function renderLobby(host: LobbyLifecycleHost): void {
         !!host.garage || host.modalLoading,
       host.connected);
   }
-  host.dialog?.setBusy(host.busy || (!host.connected && !host.leaveConfirmation));
+  host.dialog?.setBusy?.(host.busy || (!host.connected && !host.leaveConfirmation));
 }
 
 export function lobbyNetworkDiagnostics(host: {

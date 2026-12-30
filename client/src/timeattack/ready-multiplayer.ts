@@ -116,7 +116,7 @@ export interface ReadyMultiplayerDependencies {
 }
 
 /** Commands whose equipment is replaced by the repaired gear before sending them again. */
-const GEAR_COMMANDS = new Set(["create", "join"]);
+const GEAR_COMMANDS = new Set(["create", "join", "tier-join"]);
 
 /** Create the lobby, bind its UI callbacks, then open its login/connection flow. */
 export async function openReadyMultiplayer(controller: ReadyMultiplayerController,
@@ -164,6 +164,32 @@ export async function openReadyMultiplayer(controller: ReadyMultiplayerControlle
       lobbyChannel: channel,
       lobbyGameplay: channel ? gameplay : undefined,
       raceLoader: host.multiplayerRaceLoader,
+      tierPractice: async (id: string, mode: import("../multiplayer/tier-rules").TierMode) => {
+        try {
+          const { startTierPractice } = await import("./tier-practice");
+          await startTierPractice(controller as unknown as ReadyHomeController, id, mode);
+        } catch (error) { controller.showGarageError(error); }
+      },
+      onLobbyExit: () => {
+        if (controller.multiplayer === lobby && !controller.disposed)
+          void goReadyHome(controller as unknown as ReadyHomeController,
+            () => controller.returnMultiplayerToSinglePlayer());
+      },
+      tierSpecial: async (key: string) => {
+        try {
+          if (key === "battle") {
+            await goReadyHome(controller as unknown as ReadyHomeController,
+              () => controller.returnMultiplayerToSinglePlayer());
+            if (!controller.disposed && !controller.multiplayer) {
+              const { openSeason } = await import("../season/screen");
+              await openSeason(controller as unknown as import("./ready-lottery").ReadyLotteryController, "battle");
+            }
+          } else if (key.startsWith("clubRace_")) {
+            const { openReadyClub } = await import("./ready-club");
+            await openReadyClub(controller as unknown as import("./ready-club").ReadyClubController);
+          }
+        } catch (error) { controller.showGarageError(error); }
+      },
       prepareAudio: async () => {
         const bgm = host.getBgm();
         if (!bgm) throw new Error("多人缺少 BGM owner。");

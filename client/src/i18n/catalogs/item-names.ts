@@ -1,5 +1,102 @@
+import { taiwanVehicles } from "../../resources/taiwan-vehicles";
+import { taiwanVehicleVariants } from "../../resources/taiwan-vehicle-variants";
+
+type Names = readonly [string, string];
+
 /** Complete display-name catalog from CN item.kml; original Korean names retained where the resource meaning matches. */
-export const itemNameTranslations: Readonly<Record<string, readonly [string, string]>> = {
+const translations: Record<string, Names> = {
+  "荷鲁斯之眼护目镜": ["Eye of Horus Goggles", "호루스의 눈 고글"],
+  "闪亮迷你星星护目镜": ["Sparkling Mini Star Goggles", "반짝 미니 별 고글"],
+  "美宝智能护目镜": ["Meibao Smart Goggles", "메이바오 스마트 고글"],
+  "红羊护目镜": ["Red Sheep Goggles", "붉은 양 고글"],
+  "熔岩 迅气球": ["Lava Xun Balloon", "용암 Xun 풍선"],
+  "皮蛋木乃伊气球": ["Mummy Dao Balloon", "미라 다오 풍선"],
+  "黑妞木乃伊气球": ["Mummy Dizni Balloon", "미라 디지니 풍선"],
+  "水晶水瓶座气球": ["Crystal Aquarius Balloon", "크리스탈 물병자리 풍선"],
+  "水晶双鱼座气球": ["Crystal Pisces Balloon", "크리스탈 물고기자리 풍선"],
+  "水晶白羊座气球": ["Crystal Aries Balloon", "크리스탈 양자리 풍선"],
+  "水晶金牛座气球": ["Crystal Taurus Balloon", "크리스탈 황소자리 풍선"],
+  "水晶双子座气球": ["Crystal Gemini Balloon", "크리스탈 쌍둥이자리 풍선"],
+  "水晶巨蟹座气球": ["Crystal Cancer Balloon", "크리스탈 게자리 풍선"],
+  "水晶狮子座气球": ["Crystal Leo Balloon", "크리스탈 사자자리 풍선"],
+  "水晶处女座气球": ["Crystal Virgo Balloon", "크리스탈 처녀자리 풍선"],
+  "水晶天秤座气球": ["Crystal Libra Balloon", "크리스탈 천칭자리 풍선"],
+  "水晶天蝎座气球": ["Crystal Scorpio Balloon", "크리스탈 전갈자리 풍선"],
+  "水晶射手座气球": ["Crystal Sagittarius Balloon", "크리스탈 사수자리 풍선"],
+  "水晶摩羯座气球": ["Crystal Capricorn Balloon", "크리스탈 염소자리 풍선"],
+  "ZEEHO极核“防护盾”气球": ["ZEEHO Shield Balloon", "ZEEHO 실드 풍선"],
+  "皇家星星牛奶盒气球": ["Royal Star Milk Carton Balloon", "로열 스타 우유팩 풍선"],
+  "熊猫主题气球": ["Panda Theme Balloon", "판다 테마 풍선"],
+  "美宝气球": ["Meibao Balloon", "메이바오 풍선"],
+  "跑宝气球": ["Paobao Balloon", "파오바오 풍선"],
+  "红羊气球": ["Red Sheep Balloon", "붉은 양 풍선"],
+  "黄金驯鹿气球": ["Golden Reindeer Balloon", "황금 순록 풍선"],
+  "筱气球": ["Shao Balloon", "샤오 풍선"],
+  "威气球": ["Wei Balloon", "웨이 풍선"],
+  "龟壳头饰": ["Turtle Shell Headgear", "거북 등껍질 머리장식"],
+  "鲸鱼玩具头饰": ["Toy Whale Headgear", "고래 장난감 머리장식"],
+  "宝宝俑头饰": ["Terracotta Bazzi Headgear", "배찌 병마용 머리장식"],
+  "冬夜企鹅头饰": ["Winter Night Penguin Headgear", "겨울밤 펭귄 머리장식"],
+  "朵朵紫花头饰": ["Purple Blossoms Headgear", "보랏빛 꽃 머리장식"],
+  "茁壮嫩芽头饰": ["Growing Sprout Headgear", "무럭무럭 새싹 머리장식"],
+  "芽芽头饰": ["Little Sprout Headgear", "새싹 머리장식"],
+  "宝宝向日葵头饰": ["Bazzi Sunflower Headgear", "배찌 해바라기 머리장식"],
+  "迷你盆栽头饰": ["Mini Plant Headgear", "미니 화분 머리장식"],
+  "2027头饰": ["2027 Headgear", "2027 머리장식"],
+  "熊猫耳机头饰": ["Panda Headphones", "판다 헤드폰"],
+  "卡诺匹斯手杖": ["Canopus Wand", "카노푸스 핸드봉"],
+  "珍爱小熊玩偶手杖": ["Beloved Teddy Wand", "소중한 곰인형 핸드봉"],
+  "能量扳手手杖": ["Power Wrench Wand", "에너지 렌치 핸드봉"],
+  "BB手杖": ["BB Wand", "BB 핸드봉"],
+  "皮蛋木乃伊装": ["Mummy Dao Outfit", "다오 미라 코스튬"],
+  "黑妞木乃伊装": ["Mummy Dizni Outfit", "디지니 미라 코스튬"],
+  "婴儿宝宝奶萌熊装": ["Baby Bazzi Milk Bear Outfit", "아기 배찌 밀크베어 코스튬"],
+  "伊丽莎白圣诞装": ["Elizabeth Christmas Outfit", "엘리자베스 크리스마스 코스튬"],
+  "蕾蕾圣诞装": ["Reto Christmas Outfit", "레토 크리스마스 코스튬"],
+  "迷你泰蒂": ["Mini Teti", "미니 테티"],
+  "迷你BB机器人": ["Mini BB Robot", "미니 BB 로봇"],
+  "迷你红羊": ["Mini Red Sheep", "미니 붉은 양"],
+  "[赠送]光明骑士幸运宝石": ["[Gift] Light Knight Lucky Gem", "[선물] 빛의 기사 행운의 보석"],
+  "金字塔封印结晶": ["Pyramid Seal Crystal", "피라미드 봉인 결정"],
+  "迅 加速器特效箱": ["Xun Booster Effect Box", "Xun 부스터 이펙트 상자"],
+  "皇家星星牛奶盒": ["Royal Star Milk Carton", "로열 스타 우유팩"],
+  "圣诞礼物包裹": ["Christmas Parcel", "크리스마스 선물 꾸러미"],
+  "稀有重聚箱": ["Rare Reunion Box", "레어 재회 상자"],
+  "繁荣山丘锦鲤大礼包": ["Boomhill Lucky Bundle", "붐힐 행운의 패키지"],
+  "阿努比斯之息炫光": ["Breath of Anubis Aura", "아누비스의 숨결 오라"],
+  "星辰炫光": ["Stellar Aura", "스텔라 오라"],
+  "无人机蜜蜂炫光": ["Drone Bee Aura", "드론비 오라"],
+  "黄金沙痕印迹": ["Golden Sands Trail", "황금 모래 자국"],
+  "熊猫脸印迹": ["Panda Face Trail", "판다 얼굴 자국"],
+  "熊猫村小屋背景": ["Panda Village Room", "판다 마을 마이룸"],
+  "耀竹城小屋背景": ["Yaozhu City Room", "야오주 시티 마이룸"],
+  "卡诺匹斯碎片": ["Canopus Fragment", "카노푸스 조각"],
+  "断裂齿轮": ["Broken Gear", "부서진 톱니바퀴"],
+  "夸夸印章": ["Praise Stamp", "칭찬 도장"],
+  "流体BB核心": ["Fluid BB Core", "유체 BB 코어"],
+  "红羊暖心印章": ["Warm Red Sheep Stamp", "따뜻한 붉은 양 도장"],
+  "迅 稀有道具车辆兑换券": ["Xun Rare Item Kart Voucher", "Xun 레어 아이템 카트 교환권"],
+  "迅 稀有竞速车辆兑换券": ["Xun Rare Speed Kart Voucher", "Xun 레어 스피드 카트 교환권"],
+  "飞行1111": ["Flying 1111", "플라잉 1111"],
+  "飞行蜜蜂无人机": ["Flying Drone Bee", "플라잉 드론비"],
+  "熊猫鼠鱼": ["Panda Cory", "판다 코리도라스"],
+  "道具等级赛神话车手栏背景": ["Item Ranked Mythic Rider Frame", "아이템 등급전 신화 슬롯 배경"],
+  "道具等级赛传说车手栏背景": ["Item Ranked Legendary Rider Frame", "아이템 등급전 전설 슬롯 배경"],
+  "道具等级赛英雄车手栏背景": ["Item Ranked Heroic Rider Frame", "아이템 등급전 영웅 슬롯 배경"],
+  "道具等级赛精锐车手栏背景": ["Item Ranked Elite Rider Frame", "아이템 등급전 정예 슬롯 배경"],
+  "道具等级赛荣誉车手栏背景": ["Item Ranked Honor Rider Frame", "아이템 등급전 명예 슬롯 배경"],
+  "竞速等级赛神话车手栏背景": ["Speed Ranked Mythic Rider Frame", "스피드 등급전 신화 슬롯 배경"],
+  "竞速等级赛传说车手栏背景": ["Speed Ranked Legendary Rider Frame", "스피드 등급전 전설 슬롯 배경"],
+  "竞速等级赛英雄车手栏背景": ["Speed Ranked Heroic Rider Frame", "스피드 등급전 영웅 슬롯 배경"],
+  "竞速等级赛精锐车手栏背景": ["Speed Ranked Elite Rider Frame", "스피드 등급전 정예 슬롯 배경"],
+  "竞速等级赛荣誉车手栏背景": ["Speed Ranked Honor Rider Frame", "스피드 등급전 명예 슬롯 배경"],
+  "迅 阿努比斯之息加速器特效": ["Xun Breath of Anubis Booster", "Xun 아누비스의 숨결 부스터"],
+  "迅 鎏金漫舞加速器特效": ["Xun Golden Waltz Booster", "Xun 황금빛 춤 부스터"],
+  "竹林之息加速器特效": ["Bamboo Breeze Booster", "대나무 숲의 숨결 부스터"],
+  "威": ["Wei", "웨이"],
+  "筱": ["Shao", "샤오"],
+  "美宝": ["Meibao", "메이바오"],
+  "跑宝": ["Paobao", "파오바오"],
   "+50%经验卡": [
     "+50% experience card",
     "+50% 경험치 카드"
@@ -7704,6 +7801,10 @@ export const itemNameTranslations: Readonly<Record<string, readonly [string, str
     "Baby Character Voucher",
     "아기 캐릭터 이용권"
   ],
+  "婴儿车 迅": [
+    "Stroller XUN",
+    "유모차 XUN"
+  ],
   "婴儿鑫鑫": [
     "Baby Xinxin",
     "베이비신신"
@@ -10643,6 +10744,10 @@ export const itemNameTranslations: Readonly<Record<string, readonly [string, str
   "搞笑护目镜": [
     "Funny Goggles",
     "웃긴 고글"
+  ],
+  "摇摇木马 迅": [
+    "Rocking Horse XUN",
+    "흔들목마 XUN"
   ],
   "摩天轮头饰": [
     "Ferris Wheel Headband",
@@ -14420,6 +14525,10 @@ export const itemNameTranslations: Readonly<Record<string, readonly [string, str
     "Lava X",
     "라바 X"
   ],
+  "熔岩 迅": [
+    "Lava XUN",
+    "라바 XUN"
+  ],
   "燃情赛道惊喜礼包": [
     "Surprise gift pack for the burning track",
     "버닝 트랙을 위한 깜짝 선물 팩"
@@ -17608,6 +17717,10 @@ export const itemNameTranslations: Readonly<Record<string, readonly [string, str
     "Traffic Light Cane",
     "신호등 홀더"
   ],
+  "红羊车 迅": [
+    "Red Sheep XUN",
+    "붉은 양 XUN"
+  ],
   "红羽鸳鸯 Z7": [
     "Red Feather Mandarin Duck Z7",
     "붉은 깃털 원앙 Z7"
@@ -18419,6 +18532,18 @@ export const itemNameTranslations: Readonly<Record<string, readonly [string, str
   "翼龙翅膀": [
     "Pterodactyl Wings",
     "익룡 날개"
+  ],
+  "耀竹绿喷漆": [
+    "Yaozhu Green Paint",
+    "뱀부 그린 페인트"
+  ],
+  "耀竹飞板 迅": [
+    "Yaozhu Board XUN",
+    "야오주 보드 XUN"
+  ],
+  "耀竹飞车 迅": [
+    "Yaozhu Racer XUN",
+    "야오주 레이서 XUN"
   ],
   "老爷车": [
     "Classic Car",
@@ -22744,6 +22869,14 @@ export const itemNameTranslations: Readonly<Record<string, readonly [string, str
     "Asgard Box",
     "아스가르드 상자"
   ],
+  "阿斯特拉：金晶 迅": [
+    "Astra Gold XUN",
+    "아스트라 골드 XUN"
+  ],
+  "阿斯特拉：钻石 迅": [
+    "Astra Diamond XUN",
+    "아스트라 다이아몬드 XUN"
+  ],
   "阿星": [
     "A Xing",
     "아 싱"
@@ -25388,6 +25521,10 @@ export const itemNameTranslations: Readonly<Record<string, readonly [string, str
     "Golden Wings X Card",
     "황금날개 X 카드"
   ],
+  "黄金驯鹿 迅": [
+    "Golden Reindeer XUN",
+    "황금 순록 XUN"
+  ],
   "黄金骑士 9": [
     "Gold Knight 9",
     "골드기사 9"
@@ -26369,6 +26506,110 @@ export const itemNameTranslations: Readonly<Record<string, readonly [string, str
     "구형 블랙라인 연습 카트"
   ]
 };
+
+// Titles unique to the TW or restored kart catalogs. Regional editions that
+// share a CN name use its existing translations and keep their own suffix.
+const regionalLabels: Readonly<Record<string, Names>> = {
+  "緞帶肥肥 R4": ["Ribbon Pig R4", "리본 돼지 R4"],
+  "黃金肥肥R4": ["Golden Pig R4", "황금돼지 R4"],
+  "黃金肥肥PRO": ["Golden Pig PRO", "황금돼지 PRO"],
+  "雪橇 Z7": ["Bobsleigh Z7", "봅슬레이 Z7"],
+  "TAIWAN Z7+(台北鷹)": ["TAIWAN Z7+ (Taipei Eagles)", "TAIWAN Z7+ (타이베이 이글스)"],
+  "TAIWAN Z7+(橘子熊)": ["TAIWAN Z7+ (Gamania Bears)", "TAIWAN Z7+ (감마니아 베어스)"],
+  "甜心敞篷車 HT": ["Sweetheart Convertible HT", "스위트하트 오픈카 HT"],
+  "史提爾HT": ["Steel HT", "스틸 HT"],
+  "勞迪雷諾": ["Lodi Renault", "로디 르노"],
+  "暗黑暴龍 9": ["Dark Tyrannosaurus 9", "다크 티라노사우루스 9"],
+  "橘子 9": ["Orange 9", "오렌지 9"],
+  "聖誕樹 9": ["Christmas Tree 9", "크리스마스 트리 9"],
+  "積木舒適 9": ["Block Cotton 9", "블록 코튼 9"],
+  "颶風 9": ["Hurricane 9", "허리케인 9"],
+  "颱風 9": ["Typhoon 9", "타이푼 9"],
+  "雷獸 9": ["Thunder Beast 9", "뇌수 9"],
+  "脈衝 X": ["Pulse X", "펄스 X"],
+  "紙箱 X": ["Cardboard Box X", "종이상자 X"],
+  "雷獸 Z7-R": ["Thunder Beast Z7-R", "뇌수 Z7-R"],
+  "魔法飛車 HT-R": ["Magic Kart HT-R", "매직 카트 HT-R"],
+  "等離子 PXT-R": ["Plasma PXT-R", "플라즈마 PXT-R"],
+  "獵犬 HT-R": ["Hound HT-R", "하운드 HT-R"],
+  "舒適 HT+ -R": ["Cotton HT+ -R", "코튼 HT+ -R"],
+  "尖峰 HT-R": ["Saber HT-R", "세이버 HT-R"],
+  "迅雷 SR-R": ["Thunder SR-R", "썬더 SR-R"],
+  "等離子 EXV-R": ["Plasma EXV-R", "플라즈마 EXV-R"],
+  "樂蒂碰碰車 V1": ["Lotty Bumper Car V1", "로티 범퍼카 V1"],
+  "樂莉碰碰車 V1": ["Lorry Bumper Car V1", "로리 범퍼카 V1"],
+  "凜風 V1": ["Frostwind V1", "서릿바람 V1"],
+  "牛車 V1": ["Ox Cart V1", "달구지 V1"],
+  "NEAL Beast等離子 V1": ["NEAL Beast Plasma V1", "NEAL Beast 플라즈마 V1"],
+  "黑色兔兔 V1": ["Black Rabbit V1", "검은 토끼 V1"],
+  "粉紅兔兔 V1": ["Pink Rabbit V1", "핑크 래빗 V1"],
+  "隱形車 9": ["Invisible Kart 9", "투명 카트 9"],
+  "隱形車 V1": ["Invisible Kart V1", "투명 카트 V1"],
+  "迷你摩托車 HT-R V1": ["Mini Scooter HT-R V1", "미니 스쿠터 HT-R V1"],
+  "藍莓棒棒糖HT-V1": ["Blueberry Lollipop HT-V1", "블루베리 막대사탕 HT-V1"],
+  "反轉紙箱 X": ["Reverse Cardboard Box X", "리버스 종이상자 X"],
+  "等離子SR-T R": ["Plasma SR-T R", "플라즈마 SR-T R"],
+  "等離子 EXT-R": ["Plasma EXT-R", "플라즈마 EXT-R"],
+  "暴刃-R": ["Rage Blade-R", "레이징 블레이드-R"],
+  "Hello Kitty 滑板車 S-R": ["Hello Kitty Scooter S-R", "헬로키티 스쿠터 S-R"],
+  "風刃 Z7-R": ["Wind Blade Z7-R", "윈드 블레이드 Z7-R"],
+  "黃金暴刃 Z7-R": ["Golden Rage Blade Z7-R", "골든 레이징 블레이드 Z7-R"],
+  "閃電戰 HT-R": ["Blitz HT-R", "블리츠 HT-R"],
+  "舒適 HT-R": ["Cotton HT-R", "코튼 HT-R"],
+  "夜爵 HT-R": ["Night Baron HT-R", "나이트 바론 HT-R"],
+  "毒蠍 HT-R": ["Venom Scorpion HT-R", "독전갈 HT-R"],
+  "復古老爺車-R": ["Vintage Classic Car-R", "클래식카-R"],
+  "風暴-R": ["Storm-R", "스톰-R"],
+  "軍用吉普車-R": ["Army Jeep-R", "군용 지프-R"],
+  "練習用卡丁車 PRO-R": ["Practice Kart PRO-R", "연습 카트 PRO-R"],
+  "舒適 SR-R Type-E": ["Cotton SR-R Type-E", "코튼 SR-R Type-E"],
+  "舒適 SR-R Type-B": ["Cotton SR-R Type-B", "코튼 SR-R Type-B"],
+  "舒適 SR-R Type-W": ["Cotton SR-R Type-W", "코튼 SR-R Type-W"],
+  "舒適 SR-R Type-S": ["Cotton SR-R Type-S", "코튼 SR-R Type-S"],
+  "尖峰 PLZ7-R": ["Saber PLZ7-R", "세이버 PLZ7-R"],
+  "骷髏惡霸 HT-R": ["Skull Bully HT-R", "해골 악당 HT-R"],
+  "量子火-R": ["Quantum Fire-R", "퀀텀 파이어-R"],
+  "哈雷 HT-R": ["Harley HT-R", "할리 HT-R"],
+  "哈雷 HT-R white": ["Harley HT-R White", "할리 HT-R 화이트"],
+  "風暴 HT-R": ["Storm HT-R", "스톰 HT-R"],
+  "龍刃 HT-R": ["Dragon Blade HT-R", "드래곤 블레이드 HT-R"],
+  "尖峰 HT-R LE": ["Saber HT-R LE", "세이버 HT-R LE"],
+  "遊俠 RED-R": ["Ranger RED-R", "레인저 RED-R"],
+  "新。等離子 PXT-R": ["New Plasma PXT-R", "뉴 플라즈마 PXT-R"],
+  "終結者 V1": ["Terminator V1", "터미네이터 V1"],
+  "六代原型車 特殊-R": ["Proto 6 Special-R", "프로토 6 스페셜-R"],
+  "國王的遊俠 9": ["King's Ranger 9", "왕의 레인저 9"],
+  "舒適 SRX-9-Brown": ["Cotton SRX-9-Brown", "코튼 SRX-9 브라운"],
+  "馬拉松 SRX-9-R": ["Marathon SRX-9-R", "마라톤 SRX-9-R"],
+  "爆烈SR-R Type-W": ["Burst SR-R Type-W", "버스트 SR-R Type-W"],
+  "迅雷SR SE-R": ["Thunder SR SE-R", "썬더 SR SE-R"],
+  "福爾摩沙SR-R": ["Formosa SR-R", "포르모사 SR-R"],
+  "合金SR-R": ["Solid SR-R", "솔리드 SR-R"],
+  "尖峰 Z7-GT R": ["Saber Z7-GT R", "세이버 Z7-GT R"],
+  "純愛天使歐都賣 SR-R": ["Pure Love Angel Bike SR-R", "순애천사 바이크 SR-R"],
+  "等離子 FXT-R": ["Plasma FXT-R", "플라즈마 FXT-R"],
+  "毛筆 V1": ["Calligraphy Brush V1", "붓 V1"],
+  "等離子 PXT-R 資源版": ["Plasma PXT-R Resource Edition", "플라즈마 PXT-R 리소스판"],
+  "黃金尖峰 SR-R": ["Golden Saber SR-R", "골든 세이버 SR-R"],
+  "陆战舰 Z7 资源版": ["Land Battleship Z7 Resource Edition", "육상전함 Z7 리소스판"],
+  "方程式 HT 资源版": ["Formula HT Resource Edition", "포뮬러 HT 리소스판"],
+  "小浣熊 HT 资源版": ["Little Raccoon HT Resource Edition", "꼬마 너구리 HT 리소스판"],
+  "合金 SR 资源版": ["Solid SR Resource Edition", "솔리드 SR 리소스판"],
+  "太极 V1": ["Taegeuk V1", "태극 V1"],
+  "太极 V1 传奇版": ["Taegeuk V1 Legend", "태극 V1 레전드"],
+};
+
+const regionalSources: Record<string, string> = {};
+for (const { itemId, title } of [...taiwanVehicles.map(row => row.definition), ...taiwanVehicleVariants]) {
+  if (!title) continue;
+  regionalSources[`3:${itemId}`] = title;
+  const base = title.replace(/\(台服\)$/, "");
+  // Untranslated model codes, e.g. TAIWAN Z7+, are already language-neutral.
+  const labels = translations[base] ?? regionalLabels[base] ?? [base, base];
+  translations[title] = base === title ? labels : [`${labels[0]} (TW)`, `${labels[1]} (TW)`];
+}
+export const regionalKartSources: Readonly<Record<string, string>> = regionalSources;
+export const itemNameTranslations: Readonly<Record<string, Names>> = translations;
 
 /** Korean-only source labels translated for the Chinese interface. */
 export const itemChineseNameOverrides: Readonly<Record<string, string>> = {

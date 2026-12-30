@@ -1,3 +1,4 @@
+import { duoColors } from "./rotation-rules";
 import { tr } from "../i18n/locale";
 /** Prepare the released lobby room scene for rider slots and mode controls. */
 
@@ -23,7 +24,7 @@ export interface RoomTemplateLoaderDependencies extends RoomTemplateDependencies
 }
 
 export async function loadLobbyRoomTemplate(library: unknown,
-  roadblock: boolean, dependencies: RoomTemplateLoaderDependencies, brawl = false):
+  roadblock: boolean, dependencies: RoomTemplateLoaderDependencies, brawl = false, duo = false, rotation = false):
   Promise<RoomTemplateNode | undefined> {
   const [root, riderCard, teams, difficulty, talkBalloon] = await Promise.all([
     dependencies.loadDefinition(library, "stage_/mqReady", "stage_window@zz"),
@@ -32,8 +33,10 @@ export async function loadLobbyRoomTemplate(library: unknown,
     dependencies.loadDefinition(library, "gui_/windowTemplate", "trackDifficulty"),
     dependencies.loadDefinition(library, "stage_/mqReady", "talkBalloon@zz"),
   ]);
-  return buildLobbyRoomTemplate(root, riderCard, teams, difficulty,
-    talkBalloon, roadblock, dependencies, brawl);
+  // Only the _roadBlock set has all four original colours and cover layers.
+  const cards = duo ? duoColors.map(team => ({cardTexture: `ridercard_${team.alias}_roadBlock_1`})) : teams;
+  return buildLobbyRoomTemplate(root, riderCard, cards, difficulty,
+    talkBalloon, roadblock, dependencies, brawl, rotation);
 }
 
 /** A separate footer ribbon leaves the host/ready ribbon visible. */
@@ -41,6 +44,14 @@ function developerTag(prefix: string, compact = false): RoomTemplateNode {
   return { name: "Panel", text: "", children: [], attributes: Object.entries({
     name: prefix + "developerTag", leftTopWH: compact ? "0 0 68 14" : "0 0 128 22",
     align: "hcenter;bottom", adjust: compact ? "0 18" : "0 26",
+  }).map(([name, value]) => ({ name, value })) };
+}
+
+/** The crown and arrow from the room's changeRoomMaster menu item. */
+function transferButton(prefix: string, compact = false): RoomTemplateNode {
+  return { name: "Panel", text: "", children: [], attributes: Object.entries({
+    name: prefix + "transfer", leftTopWH: compact ? "2 26 24 20" : "216 77 28 24",
+    resourceRoot: "stage_/gameReady", texture: "btn_masterChange_1@cn", uvRect: "6 9 43 40",
   }).map(([name, value]) => ({ name, value })) };
 }
 
@@ -58,7 +69,7 @@ export function buildLobbyRoomTemplate(
   root: RoomTemplateNode, riderCard: RoomTemplateNode,
   teams: TeamCardTemplate[] = [], difficulty?: RoomTemplateNode,
   talkBalloon?: RoomTemplateNode, roadblock = false,
-  dependencies?: RoomTemplateDependencies, brawl = false,
+  dependencies?: RoomTemplateDependencies, brawl = false, rotation = false,
 ): RoomTemplateNode | undefined {
   if (!dependencies) throw new Error("Lobby room template dependencies are required");
   const { attribute, clone } = dependencies;
@@ -90,8 +101,10 @@ export function buildLobbyRoomTemplate(
     const showHidden = alwaysVisibleNames.has(name) ||
       (roadblock && name === "roadBlockTime");
     if ((attribute(node, "visible") === "false" && !showHidden) ||
-      name === "요일모드" || name === "recording") return undefined;
+      (!rotation && name === "요일모드") || name === "recording") return undefined;
 
+    if (name === "teamChange" && teams.length === 4)
+      return clone(node, { autoLoadImage: "btn_teamChange_duo_@zz" });
     if (name === "gameType") return clone(node, { leftTopWH: "454 0 150 50" });
     if (name === "roadBlockTime") return clone(node, { visible: "true" });
     if (name === "trackTheme") return {
@@ -114,8 +127,16 @@ export function buildLobbyRoomTemplate(
     }
     if (/^rider[0-7]$/.test(name)) {
       const prefix = `${name}/`;
+      // Keep the original centred panels, including clubFrame inside clubMark.
+      const emblemLayer = (layer: RoomTemplateNode): RoomTemplateNode =>
+        clone(layer, { name: prefix + attribute(layer, "name") },
+          layer.children.map(emblemLayer));
       const clonedParts = slotParts.map((part, index) => {
         const partName = attribute(part, "name");
+        if (attribute(part, "texture") === "img_slotEmblemBG") {
+          return clone(part, { name: prefix + `emblemBackground${index}` },
+            part.children.map(emblemLayer));
+        }
         if (partName === "closed") {
           const closedPanel = {
             ...part, name: "Panel",
@@ -124,8 +145,7 @@ export function buildLobbyRoomTemplate(
           return clone(closedPanel, { name: prefix + partName,
             texture: "btn_slotClose_1" });
         }
-        return clone(part, { name: prefix +
-          (partName ?? `emblemBackground${index}`) });
+        return clone(part, { name: prefix + partName });
       });
       const slotBackground = (texture: string, hover = false) => clone(
         riderCard,
@@ -186,7 +206,7 @@ export function buildLobbyRoomTemplate(
         clone(slotBackground("btn_singleSlotCover"), {
           name: prefix + "singleCover" }),
         ...teamCovers, ...roadblockCovers, ...partsAndHover, ...roadblockTags,
-        developerTag(prefix),
+        developerTag(prefix), transferButton(prefix),
         ...(balloon ? [balloon] : []),
       ] };
     }
@@ -225,9 +245,9 @@ export const BRAWL_SEAT_GRID = { columns: 10, rows: 5, width: 100, height: 125,
  * (rider0 at the top left of the 4 × 2 card area, 1004 × 626): each seat
  * `rider<slot>` is a release card scaled to BRAWL_SEAT_GRID — its empty,
  * taken and closed backgrounds, cover, 3D preview, name, host, ready and
- * changing tags, own-rider frame and kick button — plus an "AI" hint for an
- * open seat, which an AI racer takes at the start. Emblems, the info button
- * and talk balloons do not fit and are left out.
+ * changing tags, own-rider frame and player controls — plus an "AI" hint
+ * for an open seat, which an AI racer takes at the start. Emblems and talk
+ * balloons do not fit and are left out.
  */
 function brawlSeats(first: RoomTemplateNode, riderCard: RoomTemplateNode,
   slotParts: RoomTemplateNode[], dependencies: RoomTemplateDependencies): RoomTemplateNode {
@@ -282,7 +302,10 @@ function brawlSeats(first: RoomTemplateNode, riderCard: RoomTemplateNode,
       { name: "text", value: "AI" }, { name: "textRender", value: "outline16" },
       { name: "textColor", value: "255 150 168 196" }, { name: "textAlign", value: "center" },
     ], children: [] });
-    // An ImageButton draws its icon unscaled, centred: bottom right of the preview.
+    // Keep the unscaled icons off the name and the footer ribbon.
+    const info = part("info");
+    if (info) children.push(placed(info, prefix + "info", `${grid.width - 24} 24 24 24`));
+    children.push(transferButton(prefix, true));
     const kick = part("kick");
     if (kick) children.push(placed(kick, prefix + "kick", `${grid.width - 24} ${grid.height - 43} 24 24`));
     return { name: "Container", text: "", attributes: [

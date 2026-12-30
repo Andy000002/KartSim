@@ -1,7 +1,9 @@
 import { multiplayerTrackSupported } from "../resources/multiplayer-unsupported-tracks";
+import { specialMode, flagTracks, isFlag } from "./rotation-rules";
+import { rpPool, seasonRP } from "./season-rp";
 import { visibleTrackId } from "../resources/track-duplicates";
 import { tr } from "../i18n/locale";
-import { deathmatchTrackCatalog, itemRandomTrackGroups, itemTrackCatalog, type TrackLibrary } from "../resources/track-catalog";
+import { timeAttackTrackCatalogAll, deathmatchTrackCatalog, itemRandomTrackGroups, itemTrackCatalog, type TrackLibrary } from "../resources/track-catalog";
 import { DEATHMATCH_RANDOM_GROUP, DEATHMATCH_RANDOM_LABEL, isDeathmatchTrack } from "./lobby-deathmatch-mode";
 import { formatMultiplayerError } from "./errors";
 import { isBrawlTrack } from "./lobby-brawl-mode";
@@ -101,16 +103,19 @@ export async function loadItemTrackChoices(library: unknown):
 
 /**
  * Random track codes keep their numbers in item rooms (3-7 人气, 0 全部,
- * 8 新图, 30 反向) but name the item groups, which the server draws from its
+ * 8 新图, 20 疯狂, 30 反向) but name the item groups, which the server draws from its
  * item pools; 竞速随机 (40) has no item counterpart.
  */
 export function lobbyRandomTrackRules<Rule extends RandomTrackRule>(
   gameplay: Gameplay | undefined, rules: readonly Rule[]): Rule[] {
+  if (isFlag(gameplay)) return rules.filter(rule => rule.code === 0).map(rule => ({ ...rule, groupId: "flag:all" }));
+  if (seasonRP(gameplay)) return rules.filter(rule => rule.code === 0);
   if (gameplay === "brawl") return rules.filter(rule => rule.code === 0);
   if (gameplay === "deathmatch") return rules.filter(rule => rule.code === 0)
     .map(rule => ({ ...rule, groupId: DEATHMATCH_RANDOM_GROUP }));
-  if (gameplay !== "item") return rules as Rule[];
+  if (gameplay !== "item" && !specialMode(gameplay)?.item) return rules as Rule[];
   return rules.flatMap(rule => {
+    if (rule.groupId === "item:crazy:1") return [rule];
     const [gameType, type, level] = rule.groupId.split(":");
     return gameType === "speed" && type !== "speedAll" && level !== undefined
       ? [{ ...rule, groupId: `item:${type}:${level}` }] : [];
@@ -137,24 +142,29 @@ export async function chooseLobbyTrack(host: LobbyTrackHost,
     if (!(await host.mutate({ type: "changing", roomId: room.roomId, changing: true })) ||
         ((modal.entered = true), !host.isChangingModalCurrent(modal))) return;
     // 道具赛 rooms pick from the item catalog and the item random cards only.
-    const item = deps.gameplay(room) === "item";
+    const flag = isFlag(deps.gameplay(room));
+    const pool = flag ? { tracks: flagTracks } : rpPool(deps.gameplay(room));
+    const item = !!specialMode(deps.gameplay(room))?.item || deps.gameplay(room) === "item" || deps.gameplay(room) === "rpItem";
     const deathmatch = deps.gameplay(room) === "deathmatch";
     // 地图工坊：多人房间只列已发布的地图（本机草稿别人下载不到）；道具房只列带道具箱的。
-    if (!deathmatch) await refreshPublishedMaps(host.options.library);
-    const itemChoices = item
+    if (!deathmatch && !pool) await refreshPublishedMaps(host.options.library);
+    const itemChoices = item && !flag
       ? await (deps.itemTracks ?? loadItemTrackChoices)(host.options.library) : undefined;
-    const catalog = deathmatch
+    const catalog = flag ? (await timeAttackTrackCatalogAll(host.options.library as unknown as TrackLibrary))
+      .filter(t => flagTracks.includes(t.id)).map(t => ({...t, gameType: "item" as const})) : deathmatch
       ? (await (deps.deathmatchTracks ?? (library => deathmatchTrackCatalog(library as unknown as TrackLibrary)
         .then(tracks => tracks.map(track => ({ ...track })))))(host.options.library)).filter(track => isDeathmatchTrack(track.id))
       : itemChoices?.tracks ??
         (await host.options.library.timeAttackTrackCatalog()).filter(track =>
           !isDraftTrackId(track.id) && multiplayerTrackSupported(track.id));
-    const tracks = deps.gameplay(room) === "giant"
+    const tracks = pool ? catalog.filter(t=>pool.tracks.includes(t.id)) : deps.gameplay(room) === "giant"
       ? catalog.filter(track => deps.isGiantTrack(track.id))
       : deps.gameplay(room) === "brawl" ? catalog.filter(track => isBrawlTrack(track.id)) : catalog;
     if (!host.isChangingModalCurrent(modal)) return;
     const rules = lobbyRandomTrackRules(deps.gameplay(room), deps.randomRules);
-    const groups = deathmatch ? [{ id: DEATHMATCH_RANDOM_GROUP, gameType: "speed", randomType: "all",
+    const groups = pool ? [{ id: rules[0]?.groupId ?? "season:rp", gameType: item ? "item" : "speed", randomType: "all",
+      trackIds:pool.tracks,displayTrackIds:pool.tracks,selectionGameTypes:[item?"item":"speed"],cardToken:"allRandom_TimeAttack@zz" }]
+      : deathmatch ? [{ id: DEATHMATCH_RANDOM_GROUP, gameType: "speed", randomType: "all",
       trackIds: tracks.map(track => track.id), displayTrackIds: tracks.map(track => track.id),
       selectionGameTypes: ["speed"], cardToken: "allRandom_TimeAttack@zz" }]
       : room.resourceVersion === "p3553"
@@ -162,7 +172,7 @@ export async function chooseLobbyTrack(host: LobbyTrackHost,
         .filter(group => rules.some(rule => rule.groupId === group.id &&
           (deps.gameplay(room) !== "giant" || rule.code === 0)))
       : [];
-    const names = deathmatch ? new Map([[DEATHMATCH_RANDOM_GROUP, tr(DEATHMATCH_RANDOM_LABEL)]]) : groups.length
+    const names = pool ? new Map([[groups[0]!.id, flag ? tr("全部随机") : tr("RP 随机 · {count} 张", { count: pool.tracks.length })]]) : deathmatch ? new Map([[DEATHMATCH_RANDOM_GROUP, tr(DEATHMATCH_RANDOM_LABEL)]]) : groups.length
       ? await host.options.library.timeAttackRandomTrackNames() : new Map<string, string>();
     if (!host.isChangingModalCurrent(modal)) return;
     const favorites = host.options.trackFavorites;

@@ -990,6 +990,171 @@ var migrations = []migration{
 	}, indexes: []tableIndex{
 		{table: "ai_runs", name: "idx_ai_run_input", columns: "input_hash"},
 	}},
+	// Bingo2 progress is shared by all entry points and serialized with the wallet.
+	{version: 29, statements: []string{
+		`CREATE TABLE IF NOT EXISTS bingo_boards (
+			account_id CHAR(36) ` + idColumn + ` NOT NULL,
+			event_id INT NOT NULL,
+			state_json MEDIUMTEXT NOT NULL,
+			updated_at BIGINT NOT NULL,
+			PRIMARY KEY (account_id, event_id),
+			CONSTRAINT fk_bingo_boards_account FOREIGN KEY (account_id) REFERENCES accounts (id) ON DELETE CASCADE
+		) ` + tableTail,
+	}},
+	{version: 30, statements: []string{
+		`CREATE TABLE IF NOT EXISTS lottery_quota (
+			lottery_id INT NOT NULL,
+			window_start BIGINT NOT NULL,
+			stock_id INT NOT NULL,
+			used INT NOT NULL DEFAULT 0,
+			PRIMARY KEY (lottery_id, window_start, stock_id)
+		) ` + tableTail,
+	}},
+	{version: 31, statements: []string{
+		`CREATE TABLE IF NOT EXISTS season_accounts (
+			account_id CHAR(36) ` + idColumn + ` NOT NULL,
+			season_id INT NOT NULL,
+			state_json MEDIUMTEXT NOT NULL,
+			updated_at BIGINT NOT NULL,
+			PRIMARY KEY (account_id, season_id),
+			CONSTRAINT fk_season_accounts FOREIGN KEY (account_id) REFERENCES accounts (id) ON DELETE CASCADE
+		) ` + tableTail,
+		`CREATE TABLE IF NOT EXISTS season_receipts (
+			account_id CHAR(36) ` + idColumn + ` NOT NULL,
+			request_id CHAR(36) ` + idColumn + ` NOT NULL,
+			command VARCHAR(200) NOT NULL,
+			result_json MEDIUMTEXT NOT NULL,
+			created_at BIGINT NOT NULL,
+			PRIMARY KEY (account_id, request_id),
+			CONSTRAINT fk_season_receipts FOREIGN KEY (account_id) REFERENCES accounts (id) ON DELETE CASCADE
+		) ` + tableTail,
+		`CREATE TABLE IF NOT EXISTS season_jackpot (
+			event_id INT NOT NULL,
+			draw_at BIGINT NOT NULL,
+			account_id CHAR(36) ` + idColumn + ` NOT NULL,
+			ticket BIGINT UNSIGNED NOT NULL,
+			place INT NOT NULL DEFAULT 0,
+			PRIMARY KEY (event_id, draw_at, account_id),
+			KEY idx_pending_draw (place,draw_at,ticket),
+			CONSTRAINT fk_season_jackpot FOREIGN KEY (account_id) REFERENCES accounts (id) ON DELETE CASCADE
+		) ` + tableTail,
+		`CREATE TABLE IF NOT EXISTS season_draws (
+			event_id INT NOT NULL, draw_at BIGINT NOT NULL,
+			PRIMARY KEY(event_id,draw_at)
+		) ` + tableTail,
+	}},
+	{version: 32, statements: []string{
+		`CREATE TABLE IF NOT EXISTS story_progress (
+       account_id CHAR(36) ` + idColumn + ` NOT NULL,
+       progress_json MEDIUMTEXT NOT NULL,
+       updated_at BIGINT NOT NULL,
+       PRIMARY KEY(account_id),
+       CONSTRAINT fk_story_progress FOREIGN KEY(account_id) REFERENCES accounts(id) ON DELETE CASCADE
+    ) ` + tableTail,
+	}},
+	{version: 33, statements: []string{
+		`CREATE TABLE IF NOT EXISTS tier_scores(
+  season_id INT NOT NULL,
+  account_id CHAR(36) ` + idColumn + ` NOT NULL,
+  games INT NOT NULL DEFAULT 0, finishes INT NOT NULL DEFAULT 0,
+  wins INT NOT NULL DEFAULT 0, streak INT NOT NULL DEFAULT 0,
+  mp INT NOT NULL, peak INT NOT NULL DEFAULT 0, last_delta INT NOT NULL DEFAULT 0,
+  updated_at BIGINT NOT NULL, claim_json TEXT,
+  PRIMARY KEY(season_id,account_id),
+  KEY idx_tier_board(season_id,mp DESC,wins DESC,updated_at,account_id),
+  CONSTRAINT fk_tier_scores FOREIGN KEY(account_id) REFERENCES accounts(id) ON DELETE CASCADE
+ ) ` + tableTail,
+	}},
+	{version: 34, columns: []tableColumn{
+		{table: "tier_scores", name: "last_kart", definition: "INT NOT NULL DEFAULT 0"},
+	}},
+	{version: 35, statements: []string{
+		`CREATE TABLE IF NOT EXISTS contest_entries(
+    account_id CHAR(36) ` + idColumn + ` NOT NULL, request_id VARCHAR(64) ` + idColumn + ` NOT NULL,
+    season_id INT NOT NULL, week_id INT NOT NULL, track_id VARCHAR(64) ` + idColumn + ` NOT NULL,
+    kart_id INT NOT NULL, ticket BOOLEAN NOT NULL, created_at BIGINT NOT NULL, settled_at BIGINT,
+    PRIMARY KEY(account_id,request_id),
+    KEY idx_contest_day(account_id,season_id,week_id,track_id,created_at),
+    KEY idx_contest_expire(created_at),
+    CONSTRAINT fk_contest_entries FOREIGN KEY(account_id) REFERENCES accounts(id) ON DELETE CASCADE
+  ) ` + tableTail,
+		`CREATE TABLE IF NOT EXISTS contest_best(
+    season_id INT NOT NULL, week_id INT NOT NULL, account_id CHAR(36) ` + idColumn + ` NOT NULL,
+    track_id VARCHAR(64) ` + idColumn + ` NOT NULL, kart_id INT NOT NULL, elapsed_ms INT NOT NULL,
+    points INT NOT NULL, crashes INT NOT NULL, boosters INT NOT NULL, updated_at BIGINT NOT NULL,
+    replay MEDIUMBLOB, PRIMARY KEY(season_id,week_id,account_id,track_id),
+    CONSTRAINT fk_contest_best FOREIGN KEY(account_id) REFERENCES accounts(id) ON DELETE CASCADE
+  ) ` + tableTail,
+		`CREATE TABLE IF NOT EXISTS contest_standings(
+    season_id INT NOT NULL, week_id INT NOT NULL, account_id CHAR(36) ` + idColumn + ` NOT NULL,
+    points INT NOT NULL, elapsed_ms INT NOT NULL, updated_at BIGINT NOT NULL, claim_json TEXT,
+    PRIMARY KEY(season_id,week_id,account_id),
+    KEY idx_contest_rank(season_id,week_id,points DESC,elapsed_ms,updated_at,account_id),
+    KEY idx_contest_claim(account_id,season_id,week_id),
+    CONSTRAINT fk_contest_standings FOREIGN KEY(account_id) REFERENCES accounts(id) ON DELETE CASCADE
+  ) ` + tableTail,
+		`CREATE TABLE IF NOT EXISTS contest_reports(
+    season_id INT NOT NULL, week_id INT NOT NULL, account_id CHAR(36) ` + idColumn + ` NOT NULL,
+    rider_id CHAR(36) ` + idColumn + ` NOT NULL, created_at BIGINT NOT NULL, points INT NOT NULL,
+    PRIMARY KEY(account_id,season_id,week_id,rider_id), KEY idx_contest_reports(season_id,week_id,rider_id),
+    CONSTRAINT fk_contest_reports FOREIGN KEY(account_id) REFERENCES accounts(id) ON DELETE CASCADE,
+    CONSTRAINT fk_contest_reported FOREIGN KEY(rider_id) REFERENCES accounts(id) ON DELETE CASCADE
+  ) ` + tableTail,
+	}},
+	{version: 36, statements: []string{
+		`CREATE TABLE IF NOT EXISTS activity_batteries (
+			account_id CHAR(36) ` + idColumn + ` NOT NULL,
+			expires_at BIGINT NOT NULL, remaining BIGINT NOT NULL,
+			PRIMARY KEY (account_id, expires_at),
+			CONSTRAINT fk_activity_wallet FOREIGN KEY (account_id) REFERENCES wallets(account_id) ON DELETE CASCADE
+		) ` + tableTail,
+		`CREATE TABLE IF NOT EXISTS shop_gifts (
+			id BIGINT NOT NULL AUTO_INCREMENT, request_id CHAR(36) ` + idColumn + ` NOT NULL,
+			sender_id CHAR(36) ` + idColumn + `, sender_name VARCHAR(64) NOT NULL,
+			recipient_id CHAR(36) ` + idColumn + ` NOT NULL, recipient_name VARCHAR(64) NOT NULL,
+			message VARCHAR(64) NOT NULL, offer_id VARCHAR(64) ` + idColumn + ` NOT NULL,
+			price BIGINT NOT NULL, category INT NOT NULL, item_id INT NOT NULL, item_name VARCHAR(200) NOT NULL,
+			count INT NOT NULL, days INT NOT NULL, created_at BIGINT NOT NULL, resolved_at BIGINT,
+			state VARCHAR(10) ` + idColumn + ` NOT NULL, hidden BOOLEAN NOT NULL DEFAULT FALSE,
+			PRIMARY KEY(id), UNIQUE KEY uq_shop_gift_request(sender_id,request_id),
+			KEY idx_shop_gifts_box(recipient_id,state,hidden,id),
+			KEY idx_shop_gifts_item(recipient_id,state,category,item_id),
+			CONSTRAINT fk_shop_gift_to FOREIGN KEY (recipient_id) REFERENCES accounts(id) ON DELETE CASCADE,
+			CONSTRAINT fk_shop_gift_from FOREIGN KEY (sender_id) REFERENCES accounts(id) ON DELETE SET NULL
+		) ` + tableTail,
+	}, columns: []tableColumn{
+		{table: "wallet_ledger", name: "activity_delta", definition: "BIGINT NOT NULL DEFAULT 0"},
+		{table: "wallet_ledger", name: "activity_until", definition: "BIGINT NOT NULL DEFAULT 0"},
+		{table: "admin_grants", name: "activity_days", definition: "INT NOT NULL DEFAULT 0"},
+	}},
+	{version: 37, statements: []string{
+		`CREATE TABLE IF NOT EXISTS rider_couples (
+			account_id CHAR(36) ` + idColumn + ` NOT NULL,
+			partner_id CHAR(36) ` + idColumn + ` NOT NULL,
+			since_at BIGINT NOT NULL,
+			PRIMARY KEY (account_id), UNIQUE KEY uq_couple_partner (partner_id),
+			CONSTRAINT fk_couple_account FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE,
+			CONSTRAINT fk_couple_partner FOREIGN KEY (partner_id) REFERENCES accounts(id) ON DELETE CASCADE
+		) ` + tableTail,
+	}},
+	// One small row per upload. Files stay in ai_runs under the same ID.
+	{version: 38, statements: []string{
+		`CREATE TABLE IF NOT EXISTS ai_run_entries (
+ id BIGINT NOT NULL PRIMARY KEY,
+ account_id CHAR(36) ` + idColumn + ` NOT NULL,
+ filename VARCHAR(255) NOT NULL, track_id VARCHAR(64) NOT NULL,
+ kart_id INT NOT NULL, kart_name VARCHAR(128) NOT NULL,
+ laps INT NOT NULL, speed INT NOT NULL, booster INT NOT NULL,
+ start_slot INT NOT NULL, duration_ms INT NOT NULL,
+ status VARCHAR(16) NOT NULL, elapsed_ms INT NOT NULL, run_ms INT NOT NULL,
+ runtime_version VARCHAR(128) NOT NULL, has_replay TINYINT NOT NULL,
+ created_at BIGINT NOT NULL,
+ KEY idx_ai_entry_rank(track_id,laps,speed,booster,status,elapsed_ms,created_at,id),
+ KEY idx_ai_entry_owner(account_id,track_id,status,created_at),
+ CONSTRAINT fk_ai_entry_run FOREIGN KEY(id) REFERENCES ai_runs(id) ON DELETE CASCADE
+ ) ` + tableTail,
+		insertAIEntries + ` WHERE NOT EXISTS (SELECT 1 FROM ai_run_entries e WHERE e.id=r.id)`,
+	}},
 }
 
 // LatestSchemaVersion is the version Migrate brings a database to.

@@ -112,10 +112,8 @@ export async function loadTrackInfoCard<T>(options: TrackCardLoadOptions,
     label.height !== layout.stripHeight * layout.stripCount) {
     throw new Error(`trackInfoLabel.png 应为 ${layout.width}x${layout.stripHeight * layout.stripCount}，实际 ${label.width}x${label.height}。`);
   }
-  if (reverseStamp && (reverseStamp.width !== track.width ||
-    reverseStamp.height !== track.height)) {
-    throw new Error("反向标记与赛道预览图尺寸不一致。");
-  }
+  // The stamp is drawn scaled to the card, so its size need not match the
+  // preview (forest_R02_night_rvs has another one, and the race stopped here).
   const difficulty = { layout: dependencies.difficultyLayout(difficultyNode,
     layout.trackRect, difficultyText, difficultyGlyphs),
   text: difficultyText, glyphs: difficultyGlyphs };
