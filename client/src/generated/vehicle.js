@@ -5947,7 +5947,7 @@ function w40(n, e) {
     ![4, 7].includes(n.speed) ||
     n.race?.raceId !== e.raceId ||
     (n.randomTrackCode === void 0 && n.trackId !== e.trackId) ||
-    e.roster.length < (isCityRace(e) ? 1 : 2) || // city
+    e.roster.length < 1 || // the server decides who may start alone
     e.roster.length > roomSlotCount(G2(n)) // brawl(lobby)
   )
     throw new Error("多人实跑开放P3553国服标准或无限速度的个人与组队竞速。");

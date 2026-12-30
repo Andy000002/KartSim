@@ -1513,8 +1513,10 @@ func (l *Lobby) start(c *Client, in Request, check *ownershipCheck) (obj, error)
 	if revision != r.revision {
 		return nil, fail(http.StatusConflict, "STALE_REVISION")
 	}
-	// A 50人乱斗 room races its AI too: one player and an open seat do.
-	if len(r.members) < 2 && (r.gameplay != "brawl" || len(openSeats(r)) == 0) {
+	// Private server: a host may start an individual race alone (friends can
+	// drop in later). A team race still needs two players, and a 50人乱斗 room
+	// races its AI, so one player needs an open seat there.
+	if len(r.members) < 2 && (r.mode == "team" || (r.gameplay == "brawl" && len(openSeats(r)) == 0)) {
 		return nil, fail(http.StatusBadRequest, "NOT_ENOUGH_PLAYERS")
 	}
 	if r.gameplay == "roadblock" && len(r.members) < 5 {
