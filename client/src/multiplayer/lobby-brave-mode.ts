@@ -36,10 +36,12 @@ export function sameBraveRaceRules(left: unknown, right: unknown): boolean {
 
 /** Original rule: at least four racers and equally sized red and blue teams. */
 export function isBraveRoster(value: unknown): boolean {
-  if (!Array.isArray(value) || !BRAVE_CAPACITIES.includes(value.length as 4 | 6 | 8)) return false;
+  if (!Array.isArray(value)) return false;
+  const solo = value.length === 1; // a host may start alone
+  if (!solo && !BRAVE_CAPACITIES.includes(value.length as 4 | 6 | 8)) return false;
   const red = value.filter(entry => entry?.team === 1).length;
   const blue = value.filter(entry => entry?.team === 2).length;
-  return red === blue && red + blue === value.length && value.every(entry =>
+  return (solo || red === blue) && red + blue === value.length && value.every(entry =>
     entry && entry.ai !== true && Number.isInteger(entry.slot) && entry.slot >= 0 &&
     entry.slot < 8 && (entry.slot < 4 ? entry.team === 1 : entry.team === 2));
 }

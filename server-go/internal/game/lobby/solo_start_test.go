@@ -5,10 +5,11 @@ import (
 	"time"
 )
 
-// A host alone in an individual room starts at once and races to the results.
+// A host alone in a room starts at once and races to the results.
 func TestHostAloneStartsAndFinishes(t *testing.T) {
 	for _, tc := range []struct{ gameplay, channel string }{
 		{"ordinary", "speedIndiCombine"}, {"ordinary", "speedIndiInfinit"}, {"item", "itemIndiCombine"},
+		{"ordinary", "speedTeamCombine"}, {"ordinary", "speedTeamInfinit"}, {"item", "itemTeamCombine"},
 	} {
 		h := newHarness(t)
 		host := h.connect("Host")
@@ -23,7 +24,7 @@ func TestHostAloneStartsAndFinishes(t *testing.T) {
 }
 
 // With anyone else in the room, everyone must be ready; once they leave the
-// host may start alone again. A team room never starts with one player.
+// host may start alone again.
 func TestStartNeedsEveryoneElseReady(t *testing.T) {
 	h := newHarness(t)
 	host, bob, carol := h.connect("Host"), h.connect("Bob"), h.connect("Carol")
@@ -38,8 +39,28 @@ func TestStartNeedsEveryoneElseReady(t *testing.T) {
 	room := h.command(host, map[string]any{"type": "changing", "roomId": roomID, "changing": false})
 	room = h.command(host, map[string]any{"type": "start", "roomId": roomID, "revision": room["revision"]})
 	assertEqual(t, room["phase"], "loading")
+}
 
-	dave := h.connect("Dave")
-	team := h.create([]*Client{dave}, "ordinary", "speedTeamCombine", 4)
-	assertEqual(t, h.startError(dave, team["roomId"]), "NOT_ENOUGH_PLAYERS")
+// The special modes' player counts do not apply to a host alone either.
+func TestHostAloneStartsEverySpecialMode(t *testing.T) {
+	for _, tc := range []struct{ gameplay, channel string }{
+		{"grip", "speedIndiCombine"}, {"giant", "speedIndiCombine"}, {"rp", "speedIndiCombine"},
+		{"lte", "speedIndiCombine"}, {"lte", "speedTeamCombine"}, {"roadblock", "speedIndiCombine"},
+		{"brave", "speedTeamCombine"}, {"deathmatch", "speedTeamCombine"},
+	} {
+		t.Run(tc.gameplay+"-"+tc.channel, func(t *testing.T) {
+			h := newHarness(t)
+			host := h.connect("Host")
+			roomID, raceID := h.startRace([]*Client{host}, tc.gameplay, tc.channel, 8)
+			assertEqual(t, raceSeen(t, h, host)["phase"], "racing")
+			if tc.gameplay == "deathmatch" {
+				h.clock.Advance(deathmatchLimitMs * time.Millisecond)
+			} else {
+				h.clock.Advance(60 * time.Second)
+				h.must(host, finishRequest(roomID, raceID, 60_000))
+			}
+			room := h.command(host, map[string]any{"type": "return-room", "roomId": roomID, "raceId": raceID})
+			assertEqual(t, room["phase"], "open")
+		})
+	}
 }

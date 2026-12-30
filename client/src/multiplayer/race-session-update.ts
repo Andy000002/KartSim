@@ -42,6 +42,8 @@ export interface RaceSessionUpdateHost {
         runtime?: { physicsState: number };
       };
       lifecycle: { state: number; countdownStep: number };
+      /** The local racer crossed the line itself and may drive on. */
+      naturallyFinished?: boolean;
       cancelModeDrivingInput(): void;
       isStartBoosterWindow(nowMs: number): boolean;
       requestReset(): void;
@@ -166,6 +168,13 @@ function cancelDriving(host: RaceSessionUpdateHost): void {
   cancelItemInput(host);
 }
 
+/** After its own finish a racer drives on until the results show. */
+function freeDriving(host: RaceSessionUpdateHost, dependencies: RaceSessionUpdateDependencies): boolean {
+  const local = host.runtime.local;
+  return local.naturallyFinished === true && !host.resultVisible &&
+    local.lifecycle.state === dependencies.states.PostFinish;
+}
+
 function applyDrivingCommand(host: RaceSessionUpdateHost,
   command: RaceSessionCommand,
   dependencies: RaceSessionUpdateDependencies): void {
@@ -184,7 +193,7 @@ function applyDrivingCommand(host: RaceSessionUpdateHost,
   }
   const state = local.lifecycle.state;
   if (state === dependencies.states.Result ||
-    (state !== dependencies.states.Racing &&
+    (state !== dependencies.states.Racing && !freeDriving(host, dependencies) &&
       (command.kind === "instant-acceleration" ||
         command.kind === "reorder-items"))) return;
   const applied = host.host.autoForward.apply(host.controls.snapshot());
@@ -222,8 +231,9 @@ export function updateRaceSession(host: RaceSessionUpdateHost,
     }
     const lifecycle = local.lifecycle;
     host.host.autoForward.setRaceState(
-      !host.resultVisible && lifecycle.state < dependencies.states.PostFinish,
-      lifecycle.state === dependencies.states.Racing &&
+      !host.resultVisible && (lifecycle.state < dependencies.states.PostFinish ||
+        freeDriving(host, dependencies)),
+      (lifecycle.state === dependencies.states.Racing || freeDriving(host, dependencies)) &&
         !local.isStartBoosterWindow(host.now));
     if (host.resultVisible) host.scene.awardInput(
       input.transitions, input.cancelled);

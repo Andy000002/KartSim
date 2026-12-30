@@ -105,8 +105,9 @@ func validateDeathmatchStart(r *room) error {
 	if r.randomTrackCode != nil {
 		if *r.randomTrackCode != 0 || r.trackID != "" { return fail(http.StatusBadRequest, "INVALID_TRACK") }
 	} else if deathmatchTrackByID(r.trackID) == nil { return fail(http.StatusBadRequest, "INVALID_TRACK") }
-	if len(r.members) < 8 { return fail(http.StatusBadRequest, "NOT_ENOUGH_PLAYERS") }
-	if len(r.members) != 8 { return fail(http.StatusBadRequest, "DEATHMATCH_TEAMS_UNBALANCED") }
+	solo := len(r.members) == 1 // a host alone may start
+	if !solo && len(r.members) < 8 { return fail(http.StatusBadRequest, "NOT_ENOUGH_PLAYERS") }
+	if !solo && len(r.members) != 8 { return fail(http.StatusBadRequest, "DEATHMATCH_TEAMS_UNBALANCED") }
 	var teams [3]int
 	var slots [8]bool
 	for _, m := range r.members {
@@ -115,7 +116,7 @@ func validateDeathmatchStart(r *room) error {
 		slots[m.slot] = true
 		teams[m.team]++
 	}
-	if teams[1] != 4 || teams[2] != 4 { return fail(http.StatusBadRequest, "DEATHMATCH_TEAMS_UNBALANCED") }
+	if !solo && (teams[1] != 4 || teams[2] != 4) { return fail(http.StatusBadRequest, "DEATHMATCH_TEAMS_UNBALANCED") }
 	return nil
 }
 

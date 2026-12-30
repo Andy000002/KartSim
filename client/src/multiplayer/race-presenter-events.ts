@@ -131,10 +131,8 @@ export function advanceRacePresenterEvents(host: RacePresenterEventsHost,
       host.cameraMode = "drive";
       host.drive.reset();
     }
-    if (action.kind === "switch-surround-camera") {
-      host.cameraMode = "surround";
-      host.surround.reset();
-    }
+    // Not in the release: "switch-surround-camera" is ignored, because a racer who
+    // finished drives on and needs the drive camera.
     if (action.kind === "start-effect") host.action2d.scheduleStart(action.atMs);
     if (action.kind === "lap") host.action2d.showLap(action.value, nowMs);
     if (action.kind === "final-lap") host.action2d.showFinalLap(nowMs);

@@ -24,6 +24,9 @@ func validateBraveStart(r *room) error {
 	if r.randomTrackCode != nil || r.trackID != braveTrack {
 		return fail(http.StatusBadRequest, "INVALID_TRACK")
 	}
+	if len(r.members) == 1 && (r.members[0].team == 1 || r.members[0].team == 2) {
+		return nil // a host alone may start
+	}
 	if len(r.members) < 4 {
 		return fail(http.StatusBadRequest, "NOT_ENOUGH_PLAYERS")
 	}
@@ -137,6 +140,9 @@ func braveRacerCounts(r *room) [3]int {
 }
 
 func braveCanStart(r *room) bool {
+	if soloRace(r) {
+		return true
+	}
 	counts := braveRacerCounts(r)
 	return counts[1] >= 2 && counts[1] == counts[2]
 }

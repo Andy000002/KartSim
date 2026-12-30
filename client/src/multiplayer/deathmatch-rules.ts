@@ -28,7 +28,7 @@ export function isDeathmatchState(v: unknown, ids?: ReadonlySet<string>): v is D
       !v.spawns.every((s: any, i: number) => object(s) && s.slot === i && point(s.position) && point(s.forward)) ||
       !object(v.scores) || !uint(v.scores[1]) || !uint(v.scores[2]) || !uint(v.eventSequence) || !object(v.players)) return false;
   const entries = Object.entries(v.players);
-  if (entries.length < 2 || entries.length > 8 || (ids && (entries.length !== ids.size || entries.some(([id]) => !ids.has(id))))) return false;
+  if (entries.length < 1 || entries.length > 8 || (ids && (entries.length !== ids.size || entries.some(([id]) => !ids.has(id))))) return false;
   if (!entries.every(([, p]) => object(p) && uint(p.lifeSeq) && typeof p.alive === "boolean" &&
       uint(p.spawnSlot) && p.spawnSlot < 8 && clock(p.protectedUntil) && uint(p.kills) && uint(p.deaths) &&
       // Departed racers and a finished match retain a dead life with no respawn timer.

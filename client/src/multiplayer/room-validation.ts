@@ -337,7 +337,7 @@ function validDeathmatchRace(room: Data, race: Data, rosterIds: Set<string>): bo
       !record(race.teamScores) || race.teamScores[1] !== state.scores[1] || race.teamScores[2] !== state.scores[2]) return false;
   if (room.phase === "loading") return race.startAt === undefined && race.finishDeadline === undefined &&
     race.raceOverAt === undefined && race.results === undefined && state.outcome === undefined && race.winningTeam === undefined;
-  if (!finiteNonnegative(race.startAt) || !Array.isArray(race.loadedIds) || race.loadedIds.length !== 8) return false;
+  if (!finiteNonnegative(race.startAt) || !Array.isArray(race.loadedIds) || race.loadedIds.length !== rosterIds.size) return false;
   if (room.phase !== "finished") return race.finishDeadline === race.startAt + state.timeLimitMs &&
     race.raceOverAt === undefined && race.results === undefined && state.outcome === undefined && race.winningTeam === undefined;
   const outcome = state.outcome;
@@ -360,7 +360,7 @@ function validRoadblockRace(room: Data, race: Data, rosterIds: Set<string>): boo
   if (!record(rules) || rules.ruleset !== "web-roadblock-v1" ||
       !rosterIds.has(String(rules.runnerId)) || rules.limitMs !== 180000 ||
       rules.noRunnerManualReset !== true ||
-      (race.roster as unknown[]).length < 5 || !roadblockTracks.has(String(race.trackId)) ||
+      (rosterIds.size > 1 && rosterIds.size < 5) || !roadblockTracks.has(String(race.trackId)) ||
       race.finishWindowMs !== undefined || race.winningTeam !== undefined ||
       race.teamScores !== undefined) return false;
   if (room.phase === "loading") {
@@ -369,7 +369,7 @@ function validRoadblockRace(room: Data, race: Data, rosterIds: Set<string>): boo
       race.raceOverAt === undefined && race.finishes === undefined;
   }
   if (!finiteNonnegative(race.startAt) || !Array.isArray(race.loadedIds) ||
-      race.loadedIds.length < 5 || !race.loadedIds.includes(rules.runnerId) ||
+      (rosterIds.size > 1 && race.loadedIds.length < 5) || !race.loadedIds.includes(rules.runnerId) ||
       race.finishDeadline !== race.startAt + 180000) return false;
   if (room.phase !== "finished") {
     return race.roadblockOutcome === undefined && race.results === undefined &&

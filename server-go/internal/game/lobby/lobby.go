@@ -1126,8 +1126,8 @@ func (l *Lobby) racerLeft(r *room, playerID string) {
 // brave race no longer has two equal teams of at least two racers.
 func (l *Lobby) continueLoading(r *room, reason string) {
 	rc := r.race
-	if len(racers(r)) == 0 || (r.gameplay == "deathmatch" && len(racers(r)) != 8) || (r.gameplay == "brave" && !braveCanStart(r)) || (r.gameplay == "roadblock" &&
-		(rc.isOut(rc.roadblockRunner) || loadableRacers(r) < 5)) {
+	if len(racers(r)) == 0 || (r.gameplay == "deathmatch" && len(racers(r)) != 8 && !soloRace(r)) || (r.gameplay == "brave" && !braveCanStart(r)) || (r.gameplay == "roadblock" &&
+		(rc.isOut(rc.roadblockRunner) || (loadableRacers(r) < 5 && !soloRace(r)))) {
 		r.phase = "open"
 		r.race.endCheat()
 		r.race = nil
@@ -1147,6 +1147,12 @@ func (l *Lobby) closeAbandonedRace(r *room) {
 	closeRaceWhenReturned(r)
 	r.revision++
 	l.broadcastRoom(r, nil)
+}
+
+// soloRace reports a race its host started alone, which skips the special
+// modes' player counts.
+func soloRace(r *room) bool {
+	return r.race != nil && len(r.race.rosterIDs) == 1 && len(racers(r)) == 1
 }
 
 // loadableRacers is how many racers a loading race can still have loaded:
@@ -1513,13 +1519,12 @@ func (l *Lobby) start(c *Client, in Request, check *ownershipCheck) (obj, error)
 	if revision != r.revision {
 		return nil, fail(http.StatusConflict, "STALE_REVISION")
 	}
-	// Private server: a host may start an individual race alone (friends can
-	// drop in later). A team race still needs two players, and a 50人乱斗 room
-	// races its AI, so one player needs an open seat there.
-	if len(r.members) < 2 && (r.mode == "team" || (r.gameplay == "brawl" && len(openSeats(r)) == 0)) {
+	// Private server: a host alone in the room may start (friends can drop in
+	// later). A 50人乱斗 room races its AI, so it needs an open seat for one.
+	if len(r.members) < 2 && r.gameplay == "brawl" && len(openSeats(r)) == 0 {
 		return nil, fail(http.StatusBadRequest, "NOT_ENOUGH_PLAYERS")
 	}
-	if r.gameplay == "roadblock" && len(r.members) < 5 {
+	if r.gameplay == "roadblock" && len(r.members) > 1 && len(r.members) < 5 {
 		return nil, fail(http.StatusBadRequest, "NOT_ENOUGH_PLAYERS")
 	}
 	if err := validateBraveStart(r); err != nil {
@@ -1541,7 +1546,7 @@ func (l *Lobby) start(c *Client, in Request, check *ownershipCheck) (obj, error)
 		hasTeam[m.team] = true
 	}
 	// With 隊伍隨機分配 the deal below fills both teams.
-	if r.mode == "team" && !r.randomTeam && (!hasTeam[1] || !hasTeam[2]) {
+	if r.mode == "team" && len(r.members) > 1 && !r.randomTeam && (!hasTeam[1] || !hasTeam[2]) {
 		return nil, fail(http.StatusBadRequest, "TEAM_REQUIRED")
 	}
 	// Not in Java: one seat per account (hello already refuses a second
@@ -1763,7 +1768,7 @@ const countdownLeadMs = 7_000
 // racer still in the room has loaded.
 func (l *Lobby) startCountdownWhenLoaded(r *room) {
 	rc := r.race
-	if r.gameplay == "deathmatch" && len(racers(r)) != 8 {
+	if r.gameplay == "deathmatch" && len(racers(r)) != 8 && !soloRace(r) {
 		cancelBraveRace(r, "MEMBER_LEFT")
 		return
 	}
@@ -1799,7 +1804,7 @@ func (l *Lobby) beginRace(roomID, raceID string) {
 	if r == nil || r.race == nil || r.race.id != raceID || r.phase != "countdown" {
 		return
 	}
-	if (r.gameplay == "brave" && !braveCanStart(r)) || (r.gameplay == "deathmatch" && len(racers(r)) != 8) {
+	if (r.gameplay == "brave" && !braveCanStart(r)) || (r.gameplay == "deathmatch" && len(racers(r)) != 8 && !soloRace(r)) {
 		cancelBraveRace(r, "MEMBER_LEFT")
 		r.revision++
 		l.broadcastRoom(r, nil)

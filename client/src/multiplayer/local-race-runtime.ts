@@ -26,6 +26,19 @@ export interface LocalRaceDependencies {
   isStartBoosterWindow(startAtMs: number, relativeNowMs: number): boolean;
 }
 
+/**
+ * Not in the release: a racer who crossed the line keeps driving freely until
+ * the results show (the release locks the kart and lets it roll).
+ */
+export function localRaceFreeDriving(race: LocalRaceHost, deps: LocalRaceDependencies): boolean {
+  return race.naturallyFinished === true && !race.deathmatch &&
+    race.lifecycle.state === deps.states.PostFinish;
+}
+
+function drivable(race: LocalRaceHost, deps: LocalRaceDependencies): boolean {
+  return race.lifecycle.state === deps.states.Racing || localRaceFreeDriving(race, deps);
+}
+
 /** Start a player-requested reset, respecting the roadblock runner rule. */
 export function requestLocalRaceReset(
   race: LocalRaceHost,
@@ -33,7 +46,7 @@ export function requestLocalRaceReset(
   playerRequested = true,
 ): boolean {
   if (race.deathmatch || race.assets?.drivingMode?.kind === "deathmatch") return false;
-  if (race.disposed || race.lifecycle.state !== deps.states.Racing || race.resetState.phase !== 0)
+  if (race.disposed || !drivable(race, deps) || race.resetState.phase !== 0)
     return false;
   if (playerRequested && race.isRoadBlockRunner) {
     race.roadBlockResetNoticePending = true;
@@ -53,7 +66,7 @@ export function checkLocalRaceAutomaticReset(
   nowMs: number,
   stepSeconds: number,
 ): void {
-  if (race.lifecycle.state !== deps.states.Racing) return;
+  if (!drivable(race, deps)) return;
   if (race.deathmatch) {
     race.physics.consumeAutomaticResetRequest();
     race.lowSpeedResetStartedAtMs = 0;
@@ -150,7 +163,7 @@ export function acceptLocalRaceEndTiming(
     race.pendingActions.push(
       ...race.lifecycle.acceptTiming(4, raceOverAt - race.clockOriginMs, 0),
     );
-    race.physics.setRaceMotionLocked(true);
+    race.physics.setRaceMotionLocked(!localRaceFreeDriving(race, deps));
   }
   race.resultsReady = resultsReady;
 }
@@ -163,7 +176,7 @@ export function handleLocalRaceRouteTag(
 ): void {
   const family = deps.routeTagFamily(tag);
   const entering = tag.includes(":in:");
-  if (tag === "warpnext:in:next" && race.lifecycle.state === deps.states.Racing) {
+  if (tag === "warpnext:in:next" && drivable(race, deps)) {
     race.applyWarpActions(race.warpNext.enter(
       tag, race.track.warpNextDestination(race.physics),
       race.routeClockMs, race.track.data.warp,
@@ -282,7 +295,7 @@ export function updateLocalRace(
     return [];
   }
 
-  if (race.lifecycle.state === deps.states.Racing && race.physics.consumeRailResetRequest())
+  if (drivable(race, deps) && race.physics.consumeRailResetRequest())
     race.requestReset(false);
   race.checkAutomaticReset(frameClock, stepSeconds);
   race.advanceReset(frameClock);
@@ -318,9 +331,16 @@ export function updateLocalRace(
     race.lte?.cancel();
     // Item effects end at the finish line (and never start before the race).
     race.physics.itemEffects?.clear();
-    race.physics.setRaceMotionLocked(true);
-    if (race.lifecycle.state === deps.states.PostFinish)
+    const free = localRaceFreeDriving(race, deps);
+    race.physics.setRaceMotionLocked(!free);
+    if (race.lifecycle.state === deps.states.PostFinish) {
       race.coordinator.run(frameClock, stepSeconds);
+      if (free) {
+        if (race.physics.consumeRailResetRequest()) race.requestReset(false);
+        race.applyWarpActions(race.warpNext.tick(frameClock));
+        race.physics.updateModeInventory();
+      }
+    }
     else if (race.lifecycle.state === deps.states.Ready ||
              race.lifecycle.state === deps.states.Countdown)
       race.physics.updateLockedIngameClock(frameClock);

@@ -5931,12 +5931,13 @@ function w40(n, e) {
       e.roadblock.ruleset !== tt.ruleset ||
       e.roadblock.limitMs !== tt.limitMs ||
       e.roadblock.noRunnerManualReset !== !0 ||
-      e.roster.length < tt.minPlayers ||
+      (e.roster.length > 1 && e.roster.length < tt.minPlayers) ||
       !e.roster.some((r) => r.playerId === e.roadblock.runnerId))
   )
     throw new Error("挡人比赛冻结参数无效。");
   if (
     (n.mode === "team" &&
+      e.roster.length > 1 && // a host may start alone
       ![1, 2].every((r) => e.roster.some((s) => s.team === r))) ||
     n.resourceVersion !== "p3553" ||
     !W6(n.channelName, n.mode, n.speed) ||

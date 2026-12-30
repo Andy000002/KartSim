@@ -150,7 +150,6 @@ func TestStartRequirements(t *testing.T) {
 	room := h.command(host, createRequest(map[string]any{"channelName": "speedTeamCombine",
 		"mode": "team", "capacity": 4}))
 	roomID := room["roomId"]
-	assertEqual(t, h.startError(host, roomID), "NOT_ENOUGH_PLAYERS")
 	mate := h.connect("Mate")
 	h.command(mate, map[string]any{"type": "join", "roomId": roomID})
 	room = h.command(mate, map[string]any{"type": "team", "roomId": roomID, "team": 1})
