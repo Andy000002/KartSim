@@ -227,7 +227,7 @@ export class GlobalChat {
       void this.send();
     } else if (event.key === "Tab") {
       event.preventDefault();
-      this.switchTab(this.tab === "all" ? "club" : "all");
+      // Only 全部聊天: this server closes the club entries.
     }
   }
 
@@ -258,9 +258,9 @@ export class GlobalChat {
   private state(entry: Node): NodeState {
     switch (nodeName(entry)) {
       case "tabAll": return this.tabState("all", this.strings.get("allChat") ?? tr("全部聊天"));
-      case "tabClub": return this.tabState("club", this.strings.get("clubChat") ?? tr("俱乐部聊天"));
+      case "tabClub": return { visible: false };
       case "help": return { label: this.strings.get("chat_help") ?? tr("帮助"), action: () => {
-        this.system(tr("按 Enter 发送，Tab 切换全部聊天 / 俱乐部聊天，每条最多30字。刷屏将被禁言10秒。"), this.tab);
+        this.system(tr("按 Enter 发送，每条最多30字。刷屏将被禁言10秒。"), this.tab);
       } };
       case "close": return { label: this.strings.get("chat_chatHide") ?? tr("隐藏"), action: () => this.hide() };
       case "guildChatHistory": return this.history(this.tab);

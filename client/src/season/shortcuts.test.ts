@@ -11,7 +11,7 @@ const targets = new Map(
   data.tasks.filter((t) => t.group === "return").map((q) => [q.id, wishDestination(q)]),
 );
 
-test("all 55 return buttons are wired by the original mission codes, independent of label or language", () => {
+test("all 55 return buttons but the closed club ones are wired by the original mission codes, independent of label or language", () => {
   const expected = {
     speedIndiCombine: [1, 4, 8],
     itemIndiCombine: [2, 3, 5, 6, 7, 22, 23],
@@ -31,11 +31,15 @@ test("all 55 return buttons are wired by the original mission codes, independent
     disassembleParts: [48],
     friends: [50, 51, 52],
     house: [53],
-    club: [54, 55, 56, 57],
     license: [77, 78, 79],
   };
   const groups: Record<string, number[]> = {};
+  const closed = [54, 55, 56, 57];
   for (const [id, d] of targets) {
+    if (closed.includes(id)) {
+      assert.equal(d, undefined);
+      continue;
+    }
     assert(d, String(id));
     const key = d.page === "multiplayer" ? d.channel : d.page === "garage" ? d.tab : d.page;
     (groups[key] ??= []).push(id);

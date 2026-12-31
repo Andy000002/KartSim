@@ -126,9 +126,10 @@ export const EVENT_CATEGORIES: readonly LobbyCategory[] = specialModes.map(mode 
     tr("轮换模式") + " · " + mode.days.map(day => tr(["周日", "周一", "周二", "周三", "周四", "周五", "周六"][day]!)).join(" / "),
 }));
 
-export const SIDEBAR_LINKS = {
-  speed: [{ id: "clubRace_speed", title: "俱乐部竞速赛", subtitle: "俱乐部" }],
-  item: [{ id: "clubRace_item", title: "俱乐部道具赛", subtitle: "俱乐部" }],
+/** The release also links club races under speed and item; this server closes the club entries. */
+export const SIDEBAR_LINKS: Record<LobbyTab["id"], ReadonlyArray<{ id: string; title: string; subtitle: string }>> = {
+  speed: [],
+  item: [],
   etc: [{ id: "battle", title: "挑战赛", subtitle: "个人 / 团体" }],
 };
 

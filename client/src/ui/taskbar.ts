@@ -90,8 +90,8 @@ function drawCentered(context: CanvasRenderingContext2D, image: TaskbarImage, re
     rect.y + (rect.height - image.height) * 0.5);
 }
 
-/** Rewards are claimed automatically and quests need no reminder, so their buttons are not shown. */
-export const HIDDEN_TASKBAR_BUTTONS: ReadonlySet<string> = new Set(["goRewardBox", "questDialog"]);
+/** Rewards are claimed automatically, quests need no reminder and this server has no clubs, so their buttons are not shown. */
+export const HIDDEN_TASKBAR_BUTTONS: ReadonlySet<string> = new Set(["goRewardBox", "questDialog", "club"]);
 
 const BUTTON_LABELS: Record<string, string> = {
   multiplay: "多人游戏", singleplay: "单人游戏", "마이룸": "小屋",

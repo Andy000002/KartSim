@@ -2667,9 +2667,9 @@ export const menuTranslations: Record<string, readonly [string, string]> = {
     "Club chat",
     "클럽 채팅"
   ],
-  "按 Enter 发送，Tab 切换全部聊天 / 俱乐部聊天，每条最多30字。刷屏将被禁言10秒。": [
-    "Enter to send, Tab to switch global/club chat. Up to 30 characters per message. Spam causes a 10-second mute.",
-    "Enter로 전송, Tab으로 전체/클럽 채팅 전환. 메시지는 최대 30자입니다. 도배 시 10초간 채팅이 제한됩니다."
+  "按 Enter 发送，每条最多30字。刷屏将被禁言10秒。": [
+    "Enter to send. Up to 30 characters per message. Spam causes a 10-second mute.",
+    "Enter로 전송. 메시지는 최대 30자입니다. 도배 시 10초간 채팅이 제한됩니다."
   ],
   "隐藏": [
     "Hide",

@@ -32,8 +32,7 @@ export function wishDestination(
       return { page: "garage", tab: "level" };
     case 8:
       return { page: "garage", tab: q.kind === 27 ? "disassembleParts" : "disassemble" };
-    case 9:
-      return { page: "club" };
+    // 9 opens the club pages, which this server closes.
     case 10:
       return {
         page: "multiplayer",

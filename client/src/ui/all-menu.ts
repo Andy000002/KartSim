@@ -89,7 +89,8 @@ export async function allMenu(o: Options) {
           );
         });
       }
-      const items = templates.map((node) => {
+      // This server closes the club entries.
+      const items = templates.filter((node) => nodeName(node) !== "club").map((node) => {
         const key = nodeName(node);
         const tag = attr(node, "text")?.match(/^#sb\(([^)]+)\)$/)?.[1] ?? "";
         return { node, key, label: u.string("tray", tag) || key, go: o.action(key) };

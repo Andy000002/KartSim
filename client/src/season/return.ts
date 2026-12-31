@@ -1,3 +1,4 @@
+import { wishDestination } from "./shortcuts";
 import { beijing, isOpen, type Task } from "./api";
 import { btn, offset, goodsText, type Rect } from "./original";
 import type { PageFactory } from "./window";
@@ -185,7 +186,7 @@ export const returnWindow: PageFactory = (h) => {
                     button: (_e, name) => {
                       const locked = h.busy || !active || c.complete;
                       if (name === "missionShorcut")
-                        return btn(sb("missionShortCut"), () => h.shortcut(q), locked);
+                        return btn(sb("missionShortCut"), () => h.shortcut(q), locked || !wishDestination(q));
                       if (name === "missionPaidComplete")
                         return btn(sb("paidComplete"), () => void pay(q, true), locked);
                       if (name === "missionChange")
